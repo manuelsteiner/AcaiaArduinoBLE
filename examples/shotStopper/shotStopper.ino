@@ -514,7 +514,9 @@ void scaleConnected_task(){
       weightOffset += currentWeight - goalWeight;
       Serial.print(weightOffset);
 
-      EEPROM.write(OFFSET_ADDR, weightOffset*10); //1 byte, 0-255
+      // 1 byte in 0.1 g steps: round instead of truncating, and keep it in range
+      // (a negative float converted to uint8_t would be undefined behaviour)
+      EEPROM.write(OFFSET_ADDR, (uint8_t)constrain(lroundf(weightOffset*10), 0, MAX_OFFSET*10));
       EEPROM.commit();
     }
     Serial.println();
