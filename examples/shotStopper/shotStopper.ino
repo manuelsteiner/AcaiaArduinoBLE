@@ -41,6 +41,7 @@
 #define DEBUG false
 
 #define N 10                        // Number of datapoints used to calculate trend line
+#define MAX_DATAPOINTS 1000         // Capacity of the shot weight/time arrays
 
 //User defined***
 #define MOMENTARY false       //Define brew switch style. 
@@ -112,8 +113,8 @@ struct Shot {
   float shotTimer;         // Reset when the final drip measurement is made
   float end_s;             // Number of seconds after the shot started
   float expected_end_s;    // Estimated duration of the shot
-  float weight[1000];      // A scatter plot of the weight measurements, along with time_s[]
-  float time_s[1000];      // Number of seconds after the shot starte
+  float weight[MAX_DATAPOINTS]; // A scatter plot of the weight measurements, along with time_s[]
+  float time_s[MAX_DATAPOINTS]; // Number of seconds after the shot starte
   int datapoints;          // Number of datapoitns in the scatter plot
   bool brewing;            // True when actively brewing, otherwise false
   ENDTYPE end;
@@ -358,10 +359,12 @@ void scaleConnected_task(){
 
     // update shot trajectory
     if(shot.brewing && !TIMER_ONLY){
-      shot.time_s[shot.datapoints] = seconds_f()-shot.start_timestamp_s;
-      shot.weight[shot.datapoints] = currentWeight;
-      shot.shotTimer = shot.time_s[shot.datapoints];
-      shot.datapoints++;
+      shot.shotTimer = seconds_f()-shot.start_timestamp_s;
+      if(shot.datapoints < MAX_DATAPOINTS){  // keep timing even if the arrays are full
+        shot.time_s[shot.datapoints] = shot.shotTimer;
+        shot.weight[shot.datapoints] = currentWeight;
+        shot.datapoints++;
+      }
 
       Serial.print(" ");
       Serial.print(shot.shotTimer);
