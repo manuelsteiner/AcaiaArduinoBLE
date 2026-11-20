@@ -99,6 +99,7 @@ float currentWeight = 0;
 uint8_t goalWeight = 0;      // Goal Weight to be read from EEPROM
 float weightOffset = 0;
 float error = 0;
+bool offsetCheckPending = false; // learn the offset from the final weight of the last shot
 int buttonArr[BUTTON_STATE_ARRAY_LENGTH];            // last 4 readings of the button
 
 // button 
@@ -228,6 +229,7 @@ void loop() {
 void setBrewingState(bool brewing){
   if(brewing){
     Serial.println("shot started");
+    offsetCheckPending = false;   // a new shot discards any pending offset check
     shot.start_timestamp_s = seconds_f();
     shot.shotTimer = 0;
     shot.datapoints = 0;
@@ -264,6 +266,8 @@ void setBrewingState(bool brewing){
     }
 
     shot.end_s = seconds_f() - shot.start_timestamp_s;
+    // Only a shot stopped at the predicted weight says anything about the offset
+    offsetCheckPending = (ENDTYPE::WEIGHT == shot.end);
     scale.stopTimer();
     if(!TIMER_ONLY 
     && MOMENTARY 
@@ -492,10 +496,11 @@ void scaleConnected_task(){
 
   //Detect error of shot
   if(!TIMER_ONLY
-  && shot.start_timestamp_s
-  && shot.end_s
+  && offsetCheckPending
+  && !shot.brewing
   && currentWeight >= (goalWeight - weightOffset)
   && seconds_f() > shot.start_timestamp_s + shot.end_s + DRIP_DELAY_S){
+    offsetCheckPending = false;
     shot.start_timestamp_s = 0;
     shot.end_s = 0;
 
