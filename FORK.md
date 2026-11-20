@@ -2,8 +2,8 @@
 
 Fork of [tatemazer/AcaiaArduinoBLE](https://github.com/tatemazer/AcaiaArduinoBLE) for a
 ShotStopper V3 (ESP32-S3) on a La Marzocco Linea Micra with a Bookoo Themis Mini. It adds BLE shot
-telemetry for a display hub and fixes bugs found while bench-testing it. The work is on the
-`telemetry` branch; `main` follows upstream.
+telemetry for a display hub and fixes bugs found while bench-testing it. Everything is on `main`;
+upstream changes are merged in from `upstream/main`.
 
 ## BLE telemetry
 

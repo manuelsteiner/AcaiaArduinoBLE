@@ -14,7 +14,7 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0   # git describe for the version in FLASH.md
 
@@ -23,7 +23,7 @@ jobs:
           version: 1.6.0
 
       - name: Cache Arduino cores
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.arduino15
           key: arduino15-${{ runner.os }}-${{ hashFiles('examples/shotStopper/sketch.yaml') }}
@@ -40,7 +40,7 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: shotstopper-${{ github.run_number }}-${{ github.sha }}
           path: build-out/dist/
