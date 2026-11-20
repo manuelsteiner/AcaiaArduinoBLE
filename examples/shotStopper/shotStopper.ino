@@ -126,6 +126,18 @@ Shot shot = {0,0,0,0,{},{},0,false,ENDTYPE::UNDEF};
 BLEService weightService("0x0FFE"); // create service
 BLEByteCharacteristic weightCharacteristic("0xFF11",  BLEWrite | BLERead);
 
+// Telemetry (read + notify). Apps that only use 0xFF11 are unaffected.
+typedef enum {ST_IDLE = 0, ST_BREWING = 1, ST_LATCHED = 2, ST_STOPPED = 3, ST_COMPLETED = 4} SHOTSTATUS;
+#define LINK_SCALE 0x01
+#define LINK_READY 0x02
+BLEByteCharacteristic          statusCharacteristic("0xFF12", BLERead | BLENotify);
+BLEUnsignedShortCharacteristic timeCharacteristic(  "0xFF13", BLERead | BLENotify);
+BLEUnsignedShortCharacteristic yieldCharacteristic( "0xFF14", BLERead | BLENotify);
+BLEByteCharacteristic          linkCharacteristic(  "0xFF15", BLERead | BLENotify);
+float yieldDue_s = 0;  // when to report the final yield, 0 = nothing pending
+void setStatus(uint8_t v){ if(statusCharacteristic.value() != v) statusCharacteristic.writeValue(v); }
+void setLink(uint8_t v){   if(linkCharacteristic.value()   != v) linkCharacteristic.writeValue(v); }
+
 void setup() {
   setCpuFrequencyMhz(80);
   Serial.begin(9600);
@@ -165,8 +177,16 @@ void setup() {
   BLE.setLocalName("shotStopper");
   BLE.setAdvertisedService(weightService);
   weightService.addCharacteristic(weightCharacteristic);
+  weightService.addCharacteristic(statusCharacteristic);
+  weightService.addCharacteristic(timeCharacteristic);
+  weightService.addCharacteristic(yieldCharacteristic);
+  weightService.addCharacteristic(linkCharacteristic);
   BLE.addService(weightService);
   weightCharacteristic.writeValue(goalWeight);
+  statusCharacteristic.writeValue((uint8_t)ST_IDLE);
+  timeCharacteristic.writeValue((uint16_t)0);
+  yieldCharacteristic.writeValue((uint16_t)0);
+  linkCharacteristic.writeValue((uint8_t)0);
   BLE.advertise();
   Serial.println("Bluetooth® device active, waiting for connections...");
 }
@@ -177,6 +197,12 @@ void loop() {
   if(!scale.isConnected() & millis() - lastConnectAttempt >= 1000){
       lastConnectAttempt = millis();
       setColor(RED);
+      setLink(0);
+      if(yieldDue_s){            // scale gone before the drip measurement
+        yieldDue_s = 0;
+        yieldCharacteristic.writeValue((uint16_t)0xFFFF);
+        setStatus(ST_COMPLETED);
+      }
       scale.init(); 
       currentWeight = 0;
       if(shot.brewing){
@@ -186,10 +212,15 @@ void loop() {
       }
       if(scale.isConnected()){
         setColor(YELLOW);
+        setLink(LINK_SCALE | (TIMER_ONLY ? 0 : LINK_READY));
       }
+      BLE.poll();  // keep serving apps while the scale is away
   }
   else if(scale.isConnected()){
     scaleConnected_task();
+  }
+  else{
+    BLE.poll();  // between connection attempts (they run once per second)
   }
 }
 
@@ -209,6 +240,8 @@ void setBrewingState(bool brewing){
       }
     }
     Serial.println("Weight Timer End");
+    yieldDue_s = 0;
+    setStatus(ST_BREWING);
   }else{
     Serial.print("ShotEnded by ");
     switch (shot.end) {
@@ -245,6 +278,9 @@ void setBrewingState(bool brewing){
       Serial.println("Button Unlatched and not pressed");
       digitalWrite(OUT,LOW); Serial.println("wrote low");
     }
+    timeCharacteristic.writeValue((uint16_t)(shot.end_s * 10 + 0.5));
+    setStatus(ST_STOPPED);
+    yieldDue_s = seconds_f() + DRIP_DELAY_S;
   } 
 
   // Reset
@@ -395,6 +431,7 @@ void scaleConnected_task(){
     if(AUTOTARE){
       scale.beep();
     }
+    setStatus(ST_LATCHED);
   }
 
   // SHOT COMPLETION EVENTS --------------------------------
@@ -438,6 +475,14 @@ void scaleConnected_task(){
     shot.brewing = false;
     shot.end = ENDTYPE::WEIGHT;
     setBrewingState(shot.brewing); 
+  }
+
+  // Final yield for telemetry, DRIP_DELAY_S after every shot end
+  if(yieldDue_s && seconds_f() > yieldDue_s){
+    yieldDue_s = 0;
+    float y = currentWeight < 0 ? 0 : currentWeight;
+    yieldCharacteristic.writeValue((uint16_t)(y * 10 + 0.5));
+    setStatus(ST_COMPLETED);
   }
 
   // SHOT ANALYSIS  --------------------------------
