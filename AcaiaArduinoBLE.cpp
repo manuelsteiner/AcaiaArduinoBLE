@@ -94,6 +94,7 @@ bool AcaiaArduinoBLE::init(String mac){
             Serial.println("Connecting ...");
             if (peripheral.connect()) {
                 Serial.println("Connected");
+                _peripheral = peripheral;
             } else {
                 Serial.println("Failed to connect!");
                 return false;
@@ -327,7 +328,9 @@ bool AcaiaArduinoBLE::newWeightAvailable(){
         Serial.println("timeout!");
         //reset connection
         _connected = false;
-        BLE.disconnect();
+        // Drop only the scale. BLE.disconnect() would also drop every app/display
+        // connected to this device as a peripheral.
+        _peripheral.disconnect();
         return false;
     }else if(_read.valueUpdated()){
         byte input[] = {0,0,0,0,0,0,0,0,0,0,0,0,0};

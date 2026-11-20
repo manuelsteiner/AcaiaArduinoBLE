@@ -62,6 +62,7 @@ class AcaiaArduinoBLE{
         float               _currentWeight;
         BLECharacteristic   _write;
         BLECharacteristic   _read;
+        BLEDevice           _peripheral;  // the connected scale
         long                _lastHeartBeat;
         bool                _connected;
         scale_type          _type;
