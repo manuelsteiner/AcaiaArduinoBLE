@@ -92,9 +92,9 @@ bool AcaiaArduinoBLE::init(String mac){
             BLE.stopScan();
 
             Serial.println("Connecting ...");
+            _peripheral = peripheral;  // before connect(): the BLEConnected event fires inside it
             if (peripheral.connect()) {
                 Serial.println("Connected");
-                _peripheral = peripheral;
             } else {
                 Serial.println("Failed to connect!");
                 return false;
@@ -316,6 +316,9 @@ bool AcaiaArduinoBLE::heartbeatRequired(){
     }else{
         return 0;
     }
+}
+String AcaiaArduinoBLE::address(){
+    return _peripheral.address();
 }
 bool AcaiaArduinoBLE::isConnected(){
     return _connected;

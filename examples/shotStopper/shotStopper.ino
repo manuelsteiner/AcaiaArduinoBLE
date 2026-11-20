@@ -140,6 +140,25 @@ float yieldDue_s = 0;  // when to report the final yield, 0 = nothing pending
 void setStatus(uint8_t v){ if(statusCharacteristic.value() != v) statusCharacteristic.writeValue(v); }
 void setLink(uint8_t v){   if(linkCharacteristic.value()   != v) linkCharacteristic.writeValue(v); }
 
+// Apps/displays connected to us. The controller stops advertising when a central connects and
+// ArduinoBLE only restarts it on a disconnect, so without this a second client could not connect
+// (e.g. the companion app while a display stays connected).
+#define MAX_BLE_CLIENTS 2
+uint8_t bleClients = 0;
+bool readvertise = false;
+void onBleConnected(BLEDevice d){
+  if(d.address() == scale.address()) return;
+  bleClients++; readvertise = true;
+  Serial.print("BLE client connected: "); Serial.print(d.address());
+  Serial.print(" ("); Serial.print(bleClients); Serial.println(" connected)");
+}
+void onBleDisconnected(BLEDevice d){
+  if(d.address() == scale.address()) return;
+  if(bleClients) bleClients--;
+  Serial.print("BLE client disconnected: "); Serial.print(d.address());
+  Serial.print(" ("); Serial.print(bleClients); Serial.println(" connected)");
+}
+
 void setup() {
   setCpuFrequencyMhz(80);
   Serial.begin(9600);
@@ -177,6 +196,8 @@ void setup() {
   // initialize the BLE hardware
   BLE.begin();
   BLE.setLocalName("shotStopper");
+  BLE.setEventHandler(BLEConnected, onBleConnected);
+  BLE.setEventHandler(BLEDisconnected, onBleDisconnected);
   BLE.setAdvertisedService(weightService);
   weightService.addCharacteristic(weightCharacteristic);
   weightService.addCharacteristic(statusCharacteristic);
@@ -194,6 +215,10 @@ void setup() {
 }
 
 void loop() {
+  if(readvertise){  // stay visible for a second client
+    readvertise = false;
+    if(bleClients < MAX_BLE_CLIENTS) BLE.advertise();
+  }
 
   // Attempt to connect to scale every 1 seconds
   if(!scale.isConnected() & millis() - lastConnectAttempt >= 1000){

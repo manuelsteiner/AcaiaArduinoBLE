@@ -50,6 +50,7 @@ class AcaiaArduinoBLE{
         bool heartbeatRequired();
         bool isConnected();
         bool newWeightAvailable();
+        String address();   // BLE address of the scale (set while connecting)
     private:
         bool isScaleName(String);
 
