@@ -25,6 +25,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/stream_buffer.h"
+#include "freertos/message_buffer.h"
 
 #include "esp_bt.h"
 #include "nvs_flash.h"

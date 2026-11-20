@@ -22,7 +22,10 @@
 #include "HCIVirtualTransport.h"
 
 StreamBufferHandle_t rec_buffer;
-StreamBufferHandle_t send_buffer;
+// Outgoing HCI packets go through a message buffer, not a stream buffer: a stream buffer has no
+// packet boundaries, so two packets queued before bleTask runs were read as one and the controller
+// silently dropped the second (lost notifications / lost writes when sending back-to-back).
+MessageBufferHandle_t send_buffer;
 TaskHandle_t bleHandle;
 
 
@@ -48,7 +51,7 @@ void bleTask(void *pvParameters)
   uint8_t mybuf[258];
 
   while(true){
-    length = xStreamBufferReceive(send_buffer,mybuf,258,portMAX_DELAY);
+    length = xMessageBufferReceive(send_buffer,mybuf,258,portMAX_DELAY);  // exactly one packet
     while (!esp_vhci_host_check_send_available()) {}
     esp_vhci_host_send_packet(mybuf, length);
   }
@@ -68,7 +71,7 @@ int HCIVirtualTransportClass::begin()
   btStarted(); // this somehow stops the arduino ide from initializing bluedroid
 
   rec_buffer = xStreamBufferCreate(258, 1);
-  send_buffer = xStreamBufferCreate(258, 1);
+  send_buffer = xMessageBufferCreate(4 * (258 + sizeof(size_t)));  // room for 4 full packets
 
   esp_err_t ret = nvs_flash_init();
   if (ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
@@ -95,7 +98,7 @@ int HCIVirtualTransportClass::begin()
 void HCIVirtualTransportClass::end()
 {
   vStreamBufferDelete(rec_buffer);
-  vStreamBufferDelete(send_buffer);
+  vMessageBufferDelete(send_buffer);
   esp_bt_controller_disable();
   esp_bt_controller_deinit();
   vTaskDelete(bleHandle);
@@ -133,7 +136,7 @@ int HCIVirtualTransportClass::read()
 
 size_t HCIVirtualTransportClass::write(const uint8_t* data, size_t length)
 {
-  size_t result = xStreamBufferSend(send_buffer,data,length,portMAX_DELAY);
+  size_t result = xMessageBufferSend(send_buffer,data,length,portMAX_DELAY);
   return result;
 }
 
