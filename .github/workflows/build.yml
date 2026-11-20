@@ -1,0 +1,56 @@
+name: Build firmware
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write   # create releases for tags
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # git describe for the version in FLASH.md
+
+      - uses: arduino/setup-arduino-cli@v2
+        with:
+          version: 1.6.0
+
+      - name: Cache Arduino cores
+        uses: actions/cache@v4
+        with:
+          path: ~/.arduino15
+          key: arduino15-${{ runner.os }}-${{ hashFiles('examples/shotStopper/sketch.yaml') }}
+
+      - name: Build (profile release)
+        run: tools/build.sh release
+
+      - name: Summary
+        run: |
+          {
+            echo "## ShotStopper firmware $(git describe --tags --always)"
+            echo '```'
+            cat build-out/dist/SHA256SUMS
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shotstopper-${{ github.run_number }}-${{ github.sha }}
+          path: build-out/dist/
+          if-no-files-found: error
+
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd build-out/dist
+          gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file FLASH.md \
+            bootloader.bin partitions.bin boot_app0.bin shotStopper.bin shotStopper.elf SHA256SUMS

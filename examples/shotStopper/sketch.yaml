@@ -1,0 +1,31 @@
+# Build profiles for the ShotStopper V3 (ESP32-S3). Build with: tools/build.sh [profile]
+default_profile: release
+profiles:
+  # This fork: official S3 toolchain (esp32 core 3.3.3), vendored ArduinoBLE 2.0.1 with the ESP32
+  # transport fix, PSRAM off (the V3 modules have none; PSRAM=opi only logs an init error at boot).
+  release:
+    fqbn: esp32:esp32:esp32s3:CDCOnBoot=cdc
+    platforms:
+      - platform: esp32:esp32 (3.3.3)
+        platform_index_url: https://espressif.github.io/arduino-esp32/package_esp32_index.json
+    libraries:
+      - dir: ../../vendor/ArduinoBLE
+      - dir: ../..
+  # Exactly the official S3 release toolchain (reproduces the code size of upstream's v3.2.0 S3 build).
+  release-upstream:
+    fqbn: esp32:esp32:esp32s3:CDCOnBoot=cdc,PSRAM=opi
+    platforms:
+      - platform: esp32:esp32 (3.3.3)
+        platform_index_url: https://espressif.github.io/arduino-esp32/package_esp32_index.json
+    libraries:
+      - ArduinoBLE (2.0.1)
+      - dir: ../..
+  # Toolchain of the v3.1.2 firmware shipped on early V3 units (core 3.1.3, ArduinoBLE 1.3.7).
+  stock-v3.1.2:
+    fqbn: esp32:esp32:esp32s3:CDCOnBoot=cdc
+    platforms:
+      - platform: esp32:esp32 (3.1.3)
+        platform_index_url: https://espressif.github.io/arduino-esp32/package_esp32_index.json
+    libraries:
+      - ArduinoBLE (1.3.7)
+      - dir: ../..
