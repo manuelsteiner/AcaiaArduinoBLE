@@ -17,11 +17,12 @@ on state changes, never per weight sample.
 | `0xFF13` | uint16 LE | Extraction time in 0.1 s, written when the shot ends |
 | `0xFF14` | uint16 LE | Final yield in 0.1 g, measured `DRIP_DELAY_S` (3 s) after every shot end; `0xFFFF` if the scale disconnected first |
 | `0xFF15` | uint8 | Bit 0 scale connected, bit 1 ready to stop at weight |
+| `0xFF16` | uint8, read/write/notify | Manual next shot: `1` = the next shot is not stopped (no latch, no weight or max-time stop; the paddle ends it), `0` = normal. RAM only, `0` after boot; other values are stored as `0`. Read at shot start, so a write during a shot applies to the next one. Reset to `0` when the manual shot ends, unless it was written during that shot |
 
 ArduinoBLE turns `"0xFFxx"` into the 128-bit UUID `00000000-0000-0000-0000-00000000ffxx`, as it
 always did for `0xFF11`; match characteristics by their last four hex digits.
 
-A flush gives status 1, 3, 4; a full shot 1, 2, 3, 4 (2 about 3 s after the start). Up to two
+A flush gives status 1, 3, 4; a full shot 1, 2, 3, 4 (2 about 3 s after the start). A manual shot gives 1, 3, 4 and still reports time and yield; it never teaches the offset. Up to two
 clients can be connected at the same time (for example a display plus the companion app).
 
 ## Fixes compared to upstream main

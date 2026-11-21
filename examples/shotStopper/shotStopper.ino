@@ -119,10 +119,11 @@ struct Shot {
   int datapoints;          // Number of datapoitns in the scatter plot
   bool brewing;            // True when actively brewing, otherwise false
   ENDTYPE end;
+  bool manual;             // No latch and no automatic stop; the paddle ends the shot
 };
 
 //Initialize shot
-Shot shot = {0,0,0,0,{},{},0,false,ENDTYPE::UNDEF};
+Shot shot = {0,0,0,0,{},{},0,false,ENDTYPE::UNDEF,false};
 
 //BLE peripheral device
 BLEService weightService("0x0FFE"); // create service
@@ -136,6 +137,9 @@ BLEByteCharacteristic          statusCharacteristic("0xFF12", BLERead | BLENotif
 BLEUnsignedShortCharacteristic timeCharacteristic(  "0xFF13", BLERead | BLENotify);
 BLEUnsignedShortCharacteristic yieldCharacteristic( "0xFF14", BLERead | BLENotify);
 BLEByteCharacteristic          linkCharacteristic(  "0xFF15", BLERead | BLENotify);
+// 1 = the next shot is manual (written by the hub, RAM only); anything else = 0 (auto stop)
+BLEByteCharacteristic          manualCharacteristic("0xFF16", BLERead | BLEWrite | BLENotify);
+bool manualWrittenDuringShot = false; // an arm made during a manual shot survives its end
 float yieldDue_s = 0;  // when to report the final yield, 0 = nothing pending
 void setStatus(uint8_t v){ if(statusCharacteristic.value() != v) statusCharacteristic.writeValue(v); }
 void setLink(uint8_t v){   if(linkCharacteristic.value()   != v) linkCharacteristic.writeValue(v); }
@@ -204,12 +208,14 @@ void setup() {
   weightService.addCharacteristic(timeCharacteristic);
   weightService.addCharacteristic(yieldCharacteristic);
   weightService.addCharacteristic(linkCharacteristic);
+  weightService.addCharacteristic(manualCharacteristic);
   BLE.addService(weightService);
   weightCharacteristic.writeValue(goalWeight);
   statusCharacteristic.writeValue((uint8_t)ST_IDLE);
   timeCharacteristic.writeValue((uint16_t)0);
   yieldCharacteristic.writeValue((uint16_t)0);
   linkCharacteristic.writeValue((uint8_t)0);
+  manualCharacteristic.writeValue((uint8_t)0);
   BLE.advertise();
   Serial.println("Bluetooth® device active, waiting for connections...");
 }
@@ -218,6 +224,14 @@ void loop() {
   if(readvertise){  // stay visible for a second client
     readvertise = false;
     if(bleClients < MAX_BLE_CLIENTS) BLE.advertise();
+  }
+
+  if(manualCharacteristic.written()){
+    uint8_t v = manualCharacteristic.value();
+    if(v > 1) manualCharacteristic.writeValue((uint8_t)0);
+    manualWrittenDuringShot = shot.brewing;
+    Serial.print("manual next shot: ");
+    Serial.println(v == 1 ? "on" : "off");
   }
 
   // Attempt to connect to scale every 1 seconds
@@ -258,6 +272,9 @@ void setBrewingState(bool brewing){
     shot.start_timestamp_s = seconds_f();
     shot.shotTimer = 0;
     shot.datapoints = 0;
+    shot.manual = (manualCharacteristic.value() == 1);
+    manualWrittenDuringShot = false;
+    if(shot.manual) Serial.println("manual shot");
     if (CAN_TARE_START_TIMER && AUTOTARE) {
       scale.tareStartTimer();
     } else {
@@ -309,6 +326,10 @@ void setBrewingState(bool brewing){
       digitalWrite(OUT,LOW); Serial.println("wrote low");
     }
     timeCharacteristic.writeValue((uint16_t)(shot.end_s * 10 + 0.5));
+    if(shot.manual){
+      shot.manual = false;
+      if(!manualWrittenDuringShot) manualCharacteristic.writeValue((uint8_t)0);
+    }
     setStatus(ST_STOPPED);
     yieldDue_s = seconds_f() + DRIP_DELAY_S;
   } 
@@ -453,6 +474,7 @@ void scaleConnected_task(){
   else if(!TIMER_ONLY
   && !MOMENTARY 
   && shot.brewing 
+  && !shot.manual
   && !buttonLatched 
   && (shot.shotTimer > MIN_SHOT_DURATION_S) 
   ){
@@ -485,6 +507,7 @@ void scaleConnected_task(){
   //Max duration reached
   else if(!TIMER_ONLY 
   && shot.brewing 
+  && !shot.manual
   && shot.shotTimer > MAX_SHOT_DURATION_S ){
     shot.brewing = false;
     Serial.println("Max brew duration reached");
@@ -500,6 +523,7 @@ void scaleConnected_task(){
   //End shot
   if(!TIMER_ONLY 
   && shot.brewing 
+  && !shot.manual
   && shot.shotTimer >= shot.expected_end_s
   && shot.shotTimer >  MIN_SHOT_DURATION_S
   ){
