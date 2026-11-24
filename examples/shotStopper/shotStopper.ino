@@ -658,7 +658,7 @@ void handleCommand(){
     && (op == OP_SHOT || (timed && a >= 1 && a <= REMOTE_MAX_ON_S
         && (op == OP_FLUSH || (b >= 1 && b <= REMOTE_MAX_OFF_S && n >= 1 && n <= REMOTE_MAX_CYCLES))));
   if(!argsOk)                        { refuse(RF_BAD_ARGS);  return; }
-  if(remote.kind || shot.brewing || buttonPressed){ refuse(RF_BUSY); return; }
+  if(remote.kind || shot.brewing)   { refuse(RF_BUSY);      return; }
   if(paddleOn())                     { refuse(RF_PADDLE_ON); return; }
   if(remote.hold)                    { refuse(RF_BUSY);      return; }
 
@@ -710,8 +710,9 @@ void publishRun(){
   uint8_t v[7] = {SRC_NONE, 0, PH_IDLE, 0, 0, lastRefusal, commandSeq};
   if(remote.kind){
     v[0] = SRC_HUB; v[1] = remote.kind; v[2] = remote.phase; v[3] = remote.cycle; v[4] = remote.cycles;
-  }else if(shot.brewing){                 // a shot the paddle started (scale connected)
-    v[0] = SRC_PADDLE; v[1] = OP_SHOT; v[2] = PH_ON;
+  }else if(shot.brewing){                 // a run the paddle started (scale connected):
+    v[0] = SRC_PADDLE; v[2] = PH_ON;      // kind 0 until it latches (status 2), so a flush
+    if(buttonLatched) v[1] = OP_SHOT;     // under 3 s never shows as a shot
   }else if(remote.hold && remote.paddleWasOn  // paddle left on after a hub run: the Micra brews on it
         && millis() - remote.holdSince_ms >= PADDLE_OPEN_MS){ // (not just IN settling after OUT)
     v[0] = SRC_PADDLE; v[2] = PH_ON;

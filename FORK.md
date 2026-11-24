@@ -48,7 +48,7 @@ on `millis()` deadlines in `loop()`, without a scale; a phase can end late by ho
 scan or connect blocks `loop()`, never early.
 
 A start is refused when:
-- **busy**: a run is active (hub or paddle shot), or a hub run has just ended and the paddle has
+- **busy**: a run is active (hub run or tracked paddle shot), or a hub run has just ended and the paddle has
   not yet read open for the debounce window (31 × 5 ms)
 - **paddle on**: the paddle input reads on (plain `digitalRead`, no scale needed)
 - **no scale**: shot only; the scale is not connected or not ready (`0xFF15` bit 1)
@@ -75,7 +75,7 @@ for the `0xFF18` counter to change before the next.
 | Byte | Field | Values |
 |---|---|---|
 | 0 | source | `0` none, `1` paddle, `2` hub |
-| 1 | kind | `0` none, else the `op` that started it: `1` shot, `3` flush, `4` detergent backflush, `5` water backflush |
+| 1 | kind | `0` none (or a paddle run that is not yet a shot), else `1` shot, `3` flush, `4` detergent backflush, `5` water backflush (the `op` that started it) |
 | 2 | phase | `0` idle, `1` water on, `2` pause |
 | 3 | cycle | current cycle, from 1 (flush: 1; shot: 0) |
 | 4 | cycles | total cycles (flush: 1; shot: 0) |
@@ -83,9 +83,11 @@ for the `0xFF18` counter to change before the next.
 | 6 | command counter | +1 for every `0xFF17` write, accepted or refused (wraps at 255) |
 
 The last refusal is reset to `0` by the next accepted command. The counter makes every command
-produce a notification, so the hub sees a repeated refusal too. Paddle shots appear as source `1`,
-kind `1`, phase `1`, and only while the scale is connected (without a scale the ShotStopper does
-not follow the paddle).
+produce a notification, so the hub sees a repeated refusal too. Paddle runs appear as source `1`,
+phase `1`, and only while the scale is connected (without a scale the ShotStopper does not follow
+the paddle). Their kind is `0` until the shot latches (`0xFF12` status 2, after 3 s), then `1`, so a
+paddle flush under 3 s never shows as a shot. A manual paddle shot (`0xFF16`) never latches and
+stays kind `0`.
 
 The serial log shows every command, refusal and phase change, and `paddle input on/open` whenever
 the input changes while the hub owns the machine (this shows whether `IN` follows `OUT`).
