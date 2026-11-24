@@ -80,7 +80,7 @@
 
 #define BUTTON_STATE_ARRAY_LENGTH 31
 
-typedef enum {BUTTON, WEIGHT, TIME, DISCONNECT, UNDEF} ENDTYPE;
+typedef enum {BUTTON, WEIGHT, TIME, DISCONNECT, UNDEF, REMOTE} ENDTYPE; // REMOTE: stop from the hub
 
 // RGB Colors {Red,Green,Blue}
 int RED[3] = {255, 0, 0};
@@ -163,6 +163,7 @@ struct Remote {
   unsigned long phaseEnd_ms;
   bool hold;                // run over, the paddle input has not yet read open for PADDLE_OPEN_MS
   unsigned long paddleOn_ms; // last time the input read on during a hold
+  unsigned long holdSince_ms; // when the last hub run ended
   bool paddleWasOn;         // for logging input changes while the hub owns the machine
 } remote = {};
 uint8_t lastRefusal = RF_NONE;
@@ -338,6 +339,9 @@ void setBrewingState(bool brewing){
         break;
       case ENDTYPE::UNDEF:
         Serial.println("undef");
+        break;
+      case ENDTYPE::REMOTE:
+        Serial.println("remote stop");
         break;
     }
 
@@ -627,7 +631,7 @@ void endRemote(){
   remote.phase = PH_IDLE;
   remote.cycle = remote.cycles = 0;
   remote.hold = true;               // paddle logic waits until the input reads open
-  remote.paddleOn_ms = millis();
+  remote.paddleOn_ms = remote.holdSince_ms = millis();
 }
 
 void handleCommand(){
@@ -641,17 +645,37 @@ void handleCommand(){
 
   if(op == OP_STOP && len >= 1){    // stopping is always allowed, whatever the length
     lastRefusal = RF_NONE;
+    if(remote.kind == OP_SHOT && shot.brewing){
+      shot.brewing = false;
+      shot.end = ENDTYPE::REMOTE;
+      setBrewingState(shot.brewing);
+    }
     if(remote.kind) endRemote();    // stops hub runs only, never a paddle run
     return;
   }
   bool timed = (op == OP_FLUSH || op == OP_DETERGENT || op == OP_WATER);
   bool argsOk = (len == CMD_LEN) && !MOMENTARY && !REEDSWITCH  // OUT across a latching switch only
-    && timed && a >= 1 && a <= REMOTE_MAX_ON_S
-    && (op == OP_FLUSH || (b >= 1 && b <= REMOTE_MAX_OFF_S && n >= 1 && n <= REMOTE_MAX_CYCLES));
+    && (op == OP_SHOT || (timed && a >= 1 && a <= REMOTE_MAX_ON_S
+        && (op == OP_FLUSH || (b >= 1 && b <= REMOTE_MAX_OFF_S && n >= 1 && n <= REMOTE_MAX_CYCLES))));
   if(!argsOk)                        { refuse(RF_BAD_ARGS);  return; }
   if(remote.kind || shot.brewing || buttonPressed){ refuse(RF_BUSY); return; }
   if(paddleOn())                     { refuse(RF_PADDLE_ON); return; }
   if(remote.hold)                    { refuse(RF_BUSY);      return; }
+
+  if(op == OP_SHOT){                 // through the normal shot code: weight, max time or scale loss end it
+    if(!scale.isConnected() || (linkCharacteristic.value() & LINK_READY) == 0){ refuse(RF_NO_SCALE); return; }
+    if(manualCharacteristic.value() == 1){ refuse(RF_MANUAL); return; }
+    lastRefusal = RF_NONE;
+    remote.kind = OP_SHOT;
+    remote.phase = PH_ON;
+    remote.paddleWasOn = false;
+    Serial.println("remote shot");
+    digitalWrite(OUT, HIGH); Serial.println("wrote high");
+    buttonLatched = true;            // OUT holds the machine from second 0, so no status 2
+    shot.brewing = true;
+    setBrewingState(shot.brewing);
+    return;
+  }
 
   lastRefusal = RF_NONE;
   remote.kind = op;
@@ -688,7 +712,8 @@ void publishRun(){
     v[0] = SRC_HUB; v[1] = remote.kind; v[2] = remote.phase; v[3] = remote.cycle; v[4] = remote.cycles;
   }else if(shot.brewing){                 // a shot the paddle started (scale connected)
     v[0] = SRC_PADDLE; v[1] = OP_SHOT; v[2] = PH_ON;
-  }else if(remote.hold && remote.paddleWasOn){ // paddle left on after a hub run: the Micra brews on it
+  }else if(remote.hold && remote.paddleWasOn  // paddle left on after a hub run: the Micra brews on it
+        && millis() - remote.holdSince_ms >= PADDLE_OPEN_MS){ // (not just IN settling after OUT)
     v[0] = SRC_PADDLE; v[2] = PH_ON;
   }
   if(memcmp(v, runCharacteristic.value(), sizeof(v))) runCharacteristic.writeValue(v, sizeof(v));
@@ -699,6 +724,20 @@ void remote_task(){
 
   if(remote.kind && remote.kind != OP_SHOT && (long)(millis() - remote.phaseEnd_ms) >= 0){
     nextPhase();
+  }
+
+  if(remote.kind == OP_SHOT){
+    if(!shot.brewing){                     // ended by weight or by losing the scale
+      endRemote();
+    }else if(seconds_f() - shot.start_timestamp_s > MAX_SHOT_DURATION_S){
+      // The paddle code's max-time stop is skipped for hub shots, and it only advances with
+      // scale samples; this one runs on the clock, so a hub shot always ends.
+      Serial.println("Max brew duration reached");
+      shot.brewing = false;
+      shot.end = ENDTYPE::TIME;
+      setBrewingState(shot.brewing);
+      endRemote();
+    }
   }
 
   if(hubOwnsMachine()){
