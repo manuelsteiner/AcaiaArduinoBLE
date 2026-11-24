@@ -4,7 +4,7 @@ profiles:
   # This fork: official S3 toolchain (esp32 core 3.3.3), vendored ArduinoBLE 2.0.1 with the ESP32
   # transport fix, PSRAM off (the V3 modules have none; PSRAM=opi only logs an init error at boot).
   release:
-    fqbn: esp32:esp32:esp32s3:CDCOnBoot=cdc
+    fqbn: esp32:esp32:esp32s3:CDCOnBoot=cdc,PartitionScheme=min_spiffs
     platforms:
       - platform: esp32:esp32 (3.3.3)
         platform_index_url: https://espressif.github.io/arduino-esp32/package_esp32_index.json
@@ -22,7 +22,7 @@ profiles:
       - dir: ../..
   # Toolchain of the v3.1.2 firmware shipped on early V3 units (core 3.1.3, ArduinoBLE 1.3.7).
   stock-v3.1.2:
-    fqbn: esp32:esp32:esp32s3:CDCOnBoot=cdc
+    fqbn: esp32:esp32:esp32s3:CDCOnBoot=cdc,PartitionScheme=min_spiffs
     platforms:
       - platform: esp32:esp32 (3.1.3)
         platform_index_url: https://espressif.github.io/arduino-esp32/package_esp32_index.json
