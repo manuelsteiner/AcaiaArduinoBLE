@@ -192,6 +192,8 @@ void onBleDisconnected(BLEDevice d){
   Serial.print(" ("); Serial.print(bleClients); Serial.println(" connected)");
 }
 
+#include "ota.h"  // over-the-air updates, Wi-Fi setup (Improv), 0xFF19; uses the globals above
+
 void setup() {
   setCpuFrequencyMhz(80);
   Serial.begin(9600);
@@ -240,6 +242,7 @@ void setup() {
   weightService.addCharacteristic(manualCharacteristic);
   weightService.addCharacteristic(commandCharacteristic);
   weightService.addCharacteristic(runCharacteristic);
+  updateSetup(weightService);  // 0xFF19, Improv service, advertising (replaces the one set above)
   BLE.addService(weightService);
   weightCharacteristic.writeValue(goalWeight);
   statusCharacteristic.writeValue((uint8_t)ST_IDLE);
@@ -268,6 +271,7 @@ void loop() {
   }
 
   remote_task();  // before the scale part, so flushes and backflushes run without a scale
+  updateLoop();   // Wi-Fi setup, update status; aborts a running update check if the machine is used
 
   // Attempt to connect to scale every 1 seconds
   if(!scale.isConnected() & millis() - lastConnectAttempt >= 1000){
