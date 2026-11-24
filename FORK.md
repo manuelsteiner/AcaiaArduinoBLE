@@ -92,6 +92,88 @@ stays kind `0`.
 The serial log shows every command, refusal and phase change, and `paddle input on/open` whenever
 the input changes while the hub owns the machine (this shows whether `IN` follows `OUT`).
 
+## Updates over Wi-Fi
+
+The ShotStopper updates itself, without the hub. At every power-on, a background task joins Wi-Fi
+and fetches `https://<update host>/shotstopper/manifest.json`, falling back to plain
+HTTP if HTTPS fails or memory is short. If the signed manifest names a higher build, the task
+writes the image into the unused app slot and turns Wi-Fi off again. Nothing restarts: the next
+power-on runs the new build. All of this happens during the Micra's warm-up.
+
+- **The machine wins.** A paddle shot, a hub run or the paddle input reading on aborts a running
+  check or download. The next power-on tries again.
+- **Power cuts are safe.** A half-written slot is never selected, and the running slot is never
+  written.
+- **Rollback:** a new build is kept once `loop()` has run for 5 s and the first update check has
+  finished (or after 60 s at the latest). A build that crashes or hangs before that is replaced by
+  the previous one at the next boot. A rolled-back build is blocked (`0xFF19`) and never installed
+  again; publish a higher build instead.
+- **Crash guard:** if the check itself crashed at the last boot, that power-on skips the check.
+- **Signed images:** the manifest is checked with an ECDSA P-256 key compiled into the firmware
+  (`ota.h`). TLS pins only the Let's Encrypt roots (ISRG Root X1 and X2). The signature, not the
+  connection, is what makes an image trusted, so HTTP, DNS or the server cannot get foreign code
+  onto the device.
+
+### Wi-Fi setup (Improv)
+
+The credentials are stored in NVS (namespace `wifi`). They survive updates and flashes done with
+`FLASH.md`. They are set with [Improv Wi-Fi](https://www.improv-wifi.com), and the device tests
+them before saving:
+
+- **Serial:** over the USB port, any time, from a browser page that speaks Improv Serial (Chrome
+  or Edge).
+- **BLE:** only in the first 10 minutes after power-on, so switching the Micra on serves as the
+  "I'm here" confirmation. Use Chrome on a laptop or Android; iOS has no Web Bluetooth.
+
+Improv requires its service and its service data (`0x4677`) in the advertisement itself, so the
+name `shotStopper` and `0x0FFE` moved to the scan response. Active scanners, such as the hub and
+phones, still match on either.
+
+### `0xFF19` update status (read + notify, 18 bytes, little endian)
+
+| Bytes | Field | Values |
+|---|---|---|
+| 0–1 | running build | `FW_BUILD` from `version.h` |
+| 2–3 | staged build | starts with the next power-on, `0` = none |
+| 4–5 | blocked build | rolled back once, never installed again, `0` = none |
+| 6 | state | `0` not run, `1` checking, `2` downloading, `3` staged, `4` up to date, `5` no Wi-Fi set, `6` Wi-Fi failed, `7` server unreachable, `8` bad or unsigned manifest, `9` download failed, `10` aborted (machine in use), `11` skipped: low memory, `12` skipped: the last check crashed |
+| 7 | progress | download in %, `0`–`100` |
+| 8 | flags | bit 0 Wi-Fi set, bit 1 the last manifest came over HTTPS, bit 2 BLE Wi-Fi setup open |
+| 9 | reserved | `0` |
+| 10–13 | free heap | bytes, now |
+| 14–17 | min free heap | bytes, lowest since boot |
+
+The status notifies when bytes 0–9 change. Heap-only changes notify at most every 10 s.
+
+### Update host
+
+The host name is not in the repo. Copy `examples/shotStopper/secrets.example.h` to `secrets.h`
+(git-ignored) and set `UPDATE_HOST`, e.g. `updates.example.com`. It is compiled in; the boot log
+shows it. A build without `secrets.h` works but never checks for updates (`0xFF19` state stays
+`0`), and `tools/ota-release.sh` refuses to package it. CI builds have no `secrets.h`.
+
+### Server layout and releasing
+
+```
+<update host>/shotstopper/manifest.json
+<update host>/shotstopper/shotstopper-<build>.bin
+```
+
+```json
+{ "product": "shotstopper", "version": "3.3.0-pull.2", "build": 2,
+  "file": "shotstopper-2.bin", "size": 1205824, "sha256": "<hex>", "sig": "<hex DER>" }
+```
+
+`sig` is an ECDSA P-256 / SHA-256 signature over `product|build|version|file|size|sha256`, with
+the values exactly as in the manifest. To release:
+
+1. Raise `FW_BUILD` (and `FW_VERSION`) in `examples/shotStopper/version.h`, then commit.
+2. Run `tools/build.sh release`.
+3. Run `tools/ota-release.sh`. It needs the private key, by default at
+   `~/.config/pull-ota/shotstopper-ota.key.pem`. It writes `build-out/ota/shotstopper/`.
+4. Upload the `.bin` first and `manifest.json` last. The server has to send a `Content-Length`,
+   which plain static files do.
+
 ## Fixes compared to upstream main
 
 - ArduinoBLE (vendored in `vendor/ArduinoBLE`, 2.0.1): on ESP32, two HCI packets sent back to back
@@ -121,6 +203,8 @@ publishes a release with the same files.
 
 ## Flash
 
-Use the command in `FLASH.md`. Do not erase the chip and do not flash a merged image: both wipe the
+Use the command in `FLASH.md`. The partition table is `min_spiffs` (two 1.9 MB app slots for
+updates over Wi-Fi). It keeps NVS at the same place, so the first flash with it (which includes
+`partitions.bin`) keeps the goal weight and offset. After that, updates come over Wi-Fi. Do not erase the chip and do not flash a merged image: both wipe the
 NVS partition with the stored goal weight and offset. The prebuilt upstream binaries and
 `flash.bat` were removed from this fork; they were ESP32-C3 images.
