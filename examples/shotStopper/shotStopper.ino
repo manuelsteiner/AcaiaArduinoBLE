@@ -141,6 +141,34 @@ BLEByteCharacteristic          linkCharacteristic(  "0xFF15", BLERead | BLENotif
 BLEByteCharacteristic          manualCharacteristic("0xFF16", BLERead | BLEWrite | BLENotify);
 bool manualWrittenDuringShot = false; // an arm made during a manual shot survives its end
 float yieldDue_s = 0;  // when to report the final yield, 0 = nothing pending
+
+// Remote runs started by the hub (0xFF17 command, 0xFF18 run state); see FORK.md.
+// One owner per run: while the hub owns a run the paddle input is ignored.
+#define CMD_LEN 4                 // op, a, b, c
+#define REMOTE_MAX_ON_S 15        // hard limits, whatever the hub sends
+#define REMOTE_MAX_OFF_S 30
+#define REMOTE_MAX_CYCLES 10
+#define PADDLE_OPEN_MS (BUTTON_READ_PERIOD_MS * BUTTON_STATE_ARRAY_LENGTH) // the debounce window
+typedef enum {OP_SHOT = 1, OP_STOP = 2, OP_FLUSH = 3, OP_DETERGENT = 4, OP_WATER = 5} REMOTEOP;
+typedef enum {SRC_NONE = 0, SRC_PADDLE = 1, SRC_HUB = 2} RUNSOURCE;
+typedef enum {PH_IDLE = 0, PH_ON = 1, PH_PAUSE = 2} RUNPHASE;
+typedef enum {RF_NONE = 0, RF_BUSY = 1, RF_PADDLE_ON = 2, RF_NO_SCALE = 3, RF_MANUAL = 4, RF_BAD_ARGS = 5} REFUSAL;
+// One byte more than a command, so a longer write is seen (and refused) instead of cut to 4 bytes
+BLECharacteristic commandCharacteristic("0xFF17", BLEWrite, CMD_LEN + 1);
+// source, kind, phase, cycle, cycles, refusal, seq
+BLECharacteristic runCharacteristic("0xFF18", BLERead | BLENotify, 7, true);
+struct Remote {
+  uint8_t kind;             // 0 = no hub run, else the op that started it
+  uint8_t phase, cycle, cycles, on_s, off_s;
+  unsigned long phaseEnd_ms;
+  bool hold;                // run over, the paddle input has not yet read open for PADDLE_OPEN_MS
+  unsigned long paddleOn_ms; // last time the input read on during a hold
+  bool paddleWasOn;         // for logging input changes while the hub owns the machine
+} remote = {};
+uint8_t lastRefusal = RF_NONE;
+uint8_t commandSeq = 0;     // counts every command, so a repeated refusal still notifies
+bool paddleOn(){ return !digitalRead(in); }  // active low, works without a scale
+bool hubOwnsMachine(){ return remote.kind || remote.hold; }
 void setStatus(uint8_t v){ if(statusCharacteristic.value() != v) statusCharacteristic.writeValue(v); }
 void setLink(uint8_t v){   if(linkCharacteristic.value()   != v) linkCharacteristic.writeValue(v); }
 
@@ -209,6 +237,8 @@ void setup() {
   weightService.addCharacteristic(yieldCharacteristic);
   weightService.addCharacteristic(linkCharacteristic);
   weightService.addCharacteristic(manualCharacteristic);
+  weightService.addCharacteristic(commandCharacteristic);
+  weightService.addCharacteristic(runCharacteristic);
   BLE.addService(weightService);
   weightCharacteristic.writeValue(goalWeight);
   statusCharacteristic.writeValue((uint8_t)ST_IDLE);
@@ -216,6 +246,8 @@ void setup() {
   yieldCharacteristic.writeValue((uint16_t)0);
   linkCharacteristic.writeValue((uint8_t)0);
   manualCharacteristic.writeValue((uint8_t)0);
+  uint8_t run0[7] = {0};
+  runCharacteristic.writeValue(run0, 7);
   BLE.advertise();
   Serial.println("Bluetooth® device active, waiting for connections...");
 }
@@ -233,6 +265,8 @@ void loop() {
     Serial.print("manual next shot: ");
     Serial.println(v == 1 ? "on" : "off");
   }
+
+  remote_task();  // before the scale part, so flushes and backflushes run without a scale
 
   // Attempt to connect to scale every 1 seconds
   if(!scale.isConnected() & millis() - lastConnectAttempt >= 1000){
@@ -427,6 +461,7 @@ void scaleConnected_task(){
     Serial.println();
   }
 
+  if(!hubOwnsMachine()){  // the paddle code below is skipped while the hub owns the run
   // Read button every period
   if(millis() > (lastButtonRead_ms + BUTTON_READ_PERIOD_MS) ){
     lastButtonRead_ms = millis();
@@ -514,6 +549,7 @@ void scaleConnected_task(){
     shot.end = ENDTYPE::TIME;
     setBrewingState(shot.brewing);
   }
+  } // !hubOwnsMachine()
 
   //Blink LED while brewing
   if(shot.brewing){
@@ -575,4 +611,113 @@ void scaleConnected_task(){
     }
     Serial.println();
   }
+}
+
+// REMOTE RUNS ---------------------------------------------------------------
+void refuse(uint8_t why){
+  lastRefusal = why;
+  Serial.print("remote command refused: ");
+  Serial.println(why);
+}
+
+void endRemote(){
+  digitalWrite(OUT, LOW); Serial.println("wrote low");
+  Serial.println("remote run ended");
+  remote.kind = 0;
+  remote.phase = PH_IDLE;
+  remote.cycle = remote.cycles = 0;
+  remote.hold = true;               // paddle logic waits until the input reads open
+  remote.paddleOn_ms = millis();
+}
+
+void handleCommand(){
+  uint8_t c[CMD_LEN] = {0};
+  int len = commandCharacteristic.valueLength();
+  memcpy(c, commandCharacteristic.value(), min(len, CMD_LEN));
+  uint8_t op = c[0], a = c[1], b = c[2], n = c[3];
+  commandSeq++;
+  Serial.print("remote command "); Serial.print(op); Serial.print(" ");
+  Serial.print(a); Serial.print(" "); Serial.print(b); Serial.print(" "); Serial.println(n);
+
+  if(op == OP_STOP && len >= 1){    // stopping is always allowed, whatever the length
+    lastRefusal = RF_NONE;
+    if(remote.kind) endRemote();    // stops hub runs only, never a paddle run
+    return;
+  }
+  bool timed = (op == OP_FLUSH || op == OP_DETERGENT || op == OP_WATER);
+  bool argsOk = (len == CMD_LEN) && !MOMENTARY && !REEDSWITCH  // OUT across a latching switch only
+    && timed && a >= 1 && a <= REMOTE_MAX_ON_S
+    && (op == OP_FLUSH || (b >= 1 && b <= REMOTE_MAX_OFF_S && n >= 1 && n <= REMOTE_MAX_CYCLES));
+  if(!argsOk)                        { refuse(RF_BAD_ARGS);  return; }
+  if(remote.kind || shot.brewing || buttonPressed){ refuse(RF_BUSY); return; }
+  if(paddleOn())                     { refuse(RF_PADDLE_ON); return; }
+  if(remote.hold)                    { refuse(RF_BUSY);      return; }
+
+  lastRefusal = RF_NONE;
+  remote.kind = op;
+  remote.on_s = a;
+  remote.off_s = (op == OP_FLUSH) ? 0 : b;
+  remote.cycles = (op == OP_FLUSH) ? 1 : n;
+  remote.cycle = 1;
+  remote.phase = PH_ON;
+  remote.phaseEnd_ms = millis() + remote.on_s * 1000UL;
+  remote.paddleWasOn = false;
+  Serial.print("remote run "); Serial.println(op);
+  digitalWrite(OUT, HIGH); Serial.println("wrote high");
+}
+
+// Timed phases from millis(). A phase may end late by however long loop() was blocked
+// (a scale scan or connect), never early.
+void nextPhase(){
+  if(remote.phase == PH_ON){
+    digitalWrite(OUT, LOW); Serial.println("wrote low");
+    if(remote.cycle >= remote.cycles){ endRemote(); return; }
+    remote.phase = PH_PAUSE;
+    remote.phaseEnd_ms = millis() + remote.off_s * 1000UL;
+  }else{
+    remote.cycle++;
+    remote.phase = PH_ON;
+    remote.phaseEnd_ms = millis() + remote.on_s * 1000UL;
+    digitalWrite(OUT, HIGH); Serial.println("wrote high");
+  }
+}
+
+void publishRun(){
+  uint8_t v[7] = {SRC_NONE, 0, PH_IDLE, 0, 0, lastRefusal, commandSeq};
+  if(remote.kind){
+    v[0] = SRC_HUB; v[1] = remote.kind; v[2] = remote.phase; v[3] = remote.cycle; v[4] = remote.cycles;
+  }else if(shot.brewing){                 // a shot the paddle started (scale connected)
+    v[0] = SRC_PADDLE; v[1] = OP_SHOT; v[2] = PH_ON;
+  }else if(remote.hold && remote.paddleWasOn){ // paddle left on after a hub run: the Micra brews on it
+    v[0] = SRC_PADDLE; v[2] = PH_ON;
+  }
+  if(memcmp(v, runCharacteristic.value(), sizeof(v))) runCharacteristic.writeValue(v, sizeof(v));
+}
+
+void remote_task(){
+  if(commandCharacteristic.written()) handleCommand();
+
+  if(remote.kind && remote.kind != OP_SHOT && (long)(millis() - remote.phaseEnd_ms) >= 0){
+    nextPhase();
+  }
+
+  if(hubOwnsMachine()){
+    bool p = paddleOn();
+    if(p != remote.paddleWasOn){          // logged so a bench test can tell whether IN follows OUT
+      remote.paddleWasOn = p;
+      Serial.print("paddle input "); Serial.println(p ? "on" : "open");
+    }
+    if(remote.hold){
+      if(p){
+        remote.paddleOn_ms = millis();
+      }else if(millis() - remote.paddleOn_ms >= PADDLE_OPEN_MS){
+        remote.hold = false;              // hand back to the paddle with a clean debounce history
+        memset(buttonArr, 0, sizeof(buttonArr));
+        newButtonState = 0;
+        Serial.println("paddle logic resumed");
+      }
+    }
+  }
+
+  publishRun();
 }
