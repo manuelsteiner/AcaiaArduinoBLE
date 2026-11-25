@@ -555,7 +555,9 @@ void updateSetup(BLEService& mainService){
   w.end();
   Serial.printf("firmware %s (build %d), updates from %s\n", FW_VERSION, FW_BUILD,
                 UPDATE_HOST[0] ? UPDATE_HOST : "nowhere (no secrets.h)");
-  xTaskCreatePinnedToCore(updateTask, "update", 12288, NULL, 1, NULL, 0);
+  // Idle priority: the TLS handshake computes for seconds without yielding, and at priority 1 it
+  // starves IDLE0 until the task watchdog resets the board. At 0 they share the core.
+  xTaskCreatePinnedToCore(updateTask, "update", 12288, NULL, tskIDLE_PRIORITY, NULL, 0);
 }
 
 // The core marks a new build valid at boot unless we take that over: we do it once loop() has
