@@ -39,7 +39,6 @@
 #define VALID_AFTER_MS 5000            // a new build is kept after this long in loop() ...
 #define VALID_LATEST_MS 60000          // ... once the update check finished, or at the latest now
 #define IMPROV_BLE_WINDOW_MS (10UL * 60 * 1000) // BLE Wi-Fi setup only right after power-on
-#define STATUS_HEAP_PERIOD_MS 10000    // heap-only changes of 0xFF19 notify at most this often
 
 // Let's Encrypt roots (ISRG Root X1 until 2035, X2 until 2040). Only the root is pinned, so
 // certificate renewals and new intermediates need no firmware change. The images are signed, so
@@ -579,8 +578,8 @@ static void markValidWhenHealthy(){
   }
 }
 
+// Heap bytes ride along with state changes only: a heap-only change does not notify.
 static void publishUpdateStatus(){
-  static unsigned long lastHeap = 0;
   uint32_t fh = ESP.getFreeHeap(), mh = ESP.getMinFreeHeap();
   uint8_t flags = upFlags | (improvBleWindow() ? UPF_IMPROV_BLE : 0);
   uint8_t v[UPDATE_STATUS_LEN] = {
@@ -589,12 +588,7 @@ static void publishUpdateStatus(){
     (uint8_t)fh, (uint8_t)(fh >> 8), (uint8_t)(fh >> 16), (uint8_t)(fh >> 24),
     (uint8_t)mh, (uint8_t)(mh >> 8), (uint8_t)(mh >> 16), (uint8_t)(mh >> 24)};
   const uint8_t* cur = updateCharacteristic.value();
-  bool stateChanged = memcmp(v, cur, 10) != 0;
-  bool heapChanged = memcmp(v + 10, cur + 10, 8) != 0;
-  if(stateChanged || (heapChanged && millis() - lastHeap >= STATUS_HEAP_PERIOD_MS)){
-    lastHeap = millis();
-    updateCharacteristic.writeValue(v, UPDATE_STATUS_LEN);
-  }
+  if(memcmp(v, cur, 10) != 0) updateCharacteristic.writeValue(v, UPDATE_STATUS_LEN);
 }
 
 // Call every loop()

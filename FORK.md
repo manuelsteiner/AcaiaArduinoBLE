@@ -157,7 +157,8 @@ phones, still match on either.
 | 10–13 | free heap | bytes, now |
 | 14–17 | min free heap | bytes, lowest since boot |
 
-The status notifies when bytes 0–9 change. Heap-only changes notify at most every 10 s.
+The status notifies when bytes 0–9 change. The heap bytes are refreshed only then, so the min free
+heap covers everything up to the last state change (a check or download included).
 
 ### Update host
 
