@@ -134,7 +134,8 @@ them before saving:
 - **BLE:** only in the first 10 minutes after power-on, so switching the Micra on serves as the
   "I'm here" confirmation. improv-wifi.com, "Improv via BLE", in Chrome on Android or a Mac. On
   Linux, Chromium needs `chrome://flags/#enable-experimental-web-platform-features`. iOS browsers
-  have no Web Bluetooth; use a Web Bluetooth browser app such as Bluefy. (Not tested yet.)
+  have no Web Bluetooth; use a Web Bluetooth browser app such as Bluefy (tested on an iPhone up to
+  the credentials form).
 
 Opening the USB serial port with DTR low and RTS high resets the S3 (that's its reset line). Serial
 tools that lower DTR before RTS on open, such as pyserial with `dtr=False`, reset the board.
