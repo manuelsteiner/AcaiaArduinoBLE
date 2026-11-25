@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>ShotStopper Wi-Fi</title>
+<!-- Exact version on purpose: loading it via "@3" (a redirect to 3.0.1) evaluates the launch
+     button twice and the dialog never opens. This page never resets the board. -->
+<script type="module" src="https://unpkg.com/@improv-wifi/serial-sdk@3.0.1/dist/web/serial-launch-button.js"></script>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 16px system-ui, sans-serif; margin: 2rem 16px; max-width: 40rem; background: Canvas; color: CanvasText; }
+</style>
+</head>
+<body>
+<h1>ShotStopper Wi-Fi</h1>
+<p>Plug the ShotStopper in over USB, click the button, choose the port ("USB JTAG/serial debug unit").</p>
+<improv-wifi-serial-launch-button>
+  <span slot="unsupported">This browser has no Web Serial. Use Chrome, Chromium or Edge.</span>
+</improv-wifi-serial-launch-button>
+</body>
+</html>

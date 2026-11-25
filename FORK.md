@@ -120,10 +120,24 @@ The credentials are stored in NVS (namespace `wifi`). They survive updates and f
 `FLASH.md`. They are set with [Improv Wi-Fi](https://www.improv-wifi.com), and the device tests
 them before saving:
 
-- **Serial:** over the USB port, any time, from a browser page that speaks Improv Serial (Chrome
-  or Edge).
+- **Serial:** over the USB port, any time, from a browser page that speaks Improv Serial (Chrome,
+  Chromium or Edge). Use `tools/improv.html` (also served as
+  `https://<update host>/shotstopper/improv.html`), opened directly or from a file:
+  - improv-wifi.com's own serial button is broken since `@improv-wifi/serial-sdk` 3.0.1: the page
+    loads the library via `@3`, unpkg redirects that to `@3.0.1`, the launch button gets defined
+    twice and the dialog never opens. `tools/improv.html` loads the exact version.
+  - ESPHome Web resets the chip before its Wi-Fi dialog; the S3's built-in USB disappears during
+    the reset, and the page then writes to a dead port.
+  - If Chromium reports "The device has been lost" right after connecting, a serial tool (pyserial)
+    left the port at `min = 0`; Chromium keeps it and takes an empty read as a lost device. Fix
+    with `stty -F /dev/ttyACM0 min 1 time 0`, or replug the board.
 - **BLE:** only in the first 10 minutes after power-on, so switching the Micra on serves as the
-  "I'm here" confirmation. Use Chrome on a laptop or Android; iOS has no Web Bluetooth.
+  "I'm here" confirmation. improv-wifi.com, "Improv via BLE", in Chrome on Android or a Mac. On
+  Linux, Chromium needs `chrome://flags/#enable-experimental-web-platform-features`. iOS browsers
+  have no Web Bluetooth; use a Web Bluetooth browser app such as Bluefy. (Not tested yet.)
+
+Opening the USB serial port with DTR low and RTS high resets the S3 (that's its reset line). Serial
+tools that lower DTR before RTS on open, such as pyserial with `dtr=False`, reset the board.
 
 Improv requires its service and its service data (`0x4677`) in the advertisement itself, so the
 name `shotStopper` and `0x0FFE` moved to the scan response. Active scanners, such as the hub and
