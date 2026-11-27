@@ -4,10 +4,11 @@
 #   tools/build.sh release            # first, in the dev container
 #   tools/ota-release.sh [key.pem]    # then, where the private key is (default below)
 #
-# Output: build-out/ota/shotstopper/{manifest.json, shotstopper-<build>.bin}
-# Upload both into /shotstopper/ on the update host: the .bin first, the manifest last,
-# so a device never sees a manifest whose image is not there yet. Serve them with a
-# Content-Length (plain static files do). See FORK.md, "Updates over Wi-Fi".
+# Output: build-out/ota/shotstopper/{manifest.json, shotstopper-<version>.bin}
+# Upload both into /shotstopper/ on the update host: the .bin first, the manifest last and moved
+# into place, so a device never sees a manifest whose image is not there yet (the script prints
+# the commands). Serve them with a Content-Length (plain static files do). See FORK.md,
+# "Updates over Wi-Fi".
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -33,7 +34,7 @@ HOST="$(sed -n 's/^#define UPDATE_HOST "\(.*\)"$/\1/p' "$SECRETS_H" 2>/dev/null 
 [ "$SECRETS_H" -ot "$BIN" ] || { echo "secrets.h is newer than the build, rebuild first" >&2; exit 1; }
 grep -qaF "$HOST" "$BIN" || { echo "$BIN was built without update host $HOST" >&2; exit 1; }
 
-FILE="$PRODUCT-$BUILD.bin"
+FILE="$PRODUCT-$VERSION.bin"   # the version string the hub shows; the firmware allows [A-Za-z0-9._-]
 SIZE="$(stat -c %s "$BIN")"
 SHA="$(sha256sum "$BIN" | cut -d' ' -f1)"
 # Exactly what the firmware verifies: product|build|version|file|size|sha256
@@ -58,4 +59,11 @@ cat > "$OUT/manifest.json" <<EOF
 }
 EOF
 echo "build $BUILD ($VERSION), $SIZE bytes, signature verified"
-echo "upload: $OUT/$FILE, then $OUT/manifest.json  ->  $HOST/shotstopper/"
+DEST="${OTA_DEST:-root@web.lan:/opt/service-deployment/pull-updates/shotstopper}"
+cat <<EOF
+upload (the .bin first, then the manifest via /tmp and mv):
+  cd $OUT
+  scp $FILE ${DEST%%:*}:${DEST#*:}/
+  scp manifest.json ${DEST%%:*}:/tmp/manifest.json
+  ssh ${DEST%%:*} 'mv /tmp/manifest.json ${DEST#*:}/manifest.json'
+EOF

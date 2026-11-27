@@ -172,12 +172,12 @@ shows it. A build without `secrets.h` works but never checks for updates (`0xFF1
 
 ```
 <update host>/shotstopper/manifest.json
-<update host>/shotstopper/shotstopper-<build>.bin
+<update host>/shotstopper/shotstopper-<version>.bin
 ```
 
 ```json
 { "product": "shotstopper", "version": "3.3.0-pull.2", "build": 2,
-  "file": "shotstopper-2.bin", "size": 1205824, "sha256": "<hex>", "sig": "<hex DER>" }
+  "file": "shotstopper-3.3.0-pull.2.bin", "size": 1205824, "sha256": "<hex>", "sig": "<hex DER>" }
 ```
 
 `sig` is an ECDSA P-256 / SHA-256 signature over `product|build|version|file|size|sha256`, with
@@ -187,8 +187,12 @@ the values exactly as in the manifest. To release:
 2. Run `tools/build.sh release`.
 3. Run `tools/ota-release.sh`. It needs the private key, by default at
    `~/.config/pull-ota/shotstopper-ota.key.pem`. It writes `build-out/ota/shotstopper/`.
-4. Upload the `.bin` first and `manifest.json` last. The server has to send a `Content-Length`,
-   which plain static files do.
+4. Upload the `.bin` first and `manifest.json` last: copy the manifest to `/tmp` on the server and
+   `mv` it into place, so a device never reads a half-written one. The script prints the commands
+   (target from `OTA_DEST`). The server has to send a `Content-Length`, which plain static files do.
+
+Images are named by version string (`shotstopper-3.3.0-pull.6.bin`) since build 6; builds 2–5
+were `shotstopper-<build>.bin`. The device only follows the manifest's `file`.
 
 ## Fixes compared to upstream main
 
