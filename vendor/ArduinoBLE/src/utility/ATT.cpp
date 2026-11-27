@@ -603,7 +603,9 @@ int ATTClass::handleNotify(uint16_t handle, const uint8_t* value, int length)
   int numNotifications = 0;
 
   for (int i = 0; i < ATT_MAX_PEERS; i++) {
-    if (_peers[i].connectionHandle == 0xffff) {
+    // Not to peers we connected to as the central (fork addition): they are the servers we use,
+    // such as the scale, and never subscribed here. The subscription flag is shared by all peers.
+    if (_peers[i].connectionHandle == 0xffff || _peers[i].role == 0x00) {
       continue;
     }
 
@@ -634,7 +636,9 @@ int ATTClass::handleInd(uint16_t handle, const uint8_t* value, int length)
   int numIndications = 0;
 
   for (int i = 0; i < ATT_MAX_PEERS; i++) {
-    if (_peers[i].connectionHandle == 0xffff) {
+    // Not to peers we connected to as the central (fork addition): they are the servers we use,
+    // such as the scale, and never subscribed here. The subscription flag is shared by all peers.
+    if (_peers[i].connectionHandle == 0xffff || _peers[i].role == 0x00) {
       continue;
     }
 

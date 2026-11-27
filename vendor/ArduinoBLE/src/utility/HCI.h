@@ -138,6 +138,11 @@ public:
   void (*_displayCode)(uint32_t confirmationCode) = 0;
   bool (*_binaryConfirmPairing)() = 0;
 
+  // Controller ACL buffers (fork addition): a sender that must not block, such as a periodic
+  // notify, checks for room first. sendAclPkt() waits while none are free.
+  uint8_t aclPacketsMax() { return _maxPkt; }
+  uint8_t aclPacketsFree() { return _pendingPkt < _maxPkt ? _maxPkt - _pendingPkt : 0; }
+
 private:
 
   virtual void handleAclDataPkt(uint8_t plen, uint8_t pdata[]);
@@ -158,6 +163,11 @@ private:
 
   uint8_t _maxPkt;
   uint8_t _pendingPkt;
+  // Pending packets per connection (fork addition), so a disconnect frees what its link still
+  // held: without a completed-packets event for those, _pendingPkt would never come back down.
+  // A slot keeps its handle after a disconnect (pending 0), so a late report for it frees nothing.
+  struct { uint16_t handle; uint8_t pending; } _connPending[8];
+  int connPendingSlot(uint16_t handle, bool claim);
 
   uint8_t _l2CapPduBuffer[255];
   uint8_t _l2CapPduBufferSize;

@@ -104,6 +104,10 @@ HCIClass::HCIClass() :
   _pendingPkt(0),
   _l2CapPduBufferSize(0)
 {
+  for (int i = 0; i < 8; i++) {
+    _connPending[i].handle = 0xffff;
+    _connPending[i].pending = 0;
+  }
 }
 
 HCIClass::~HCIClass()
@@ -664,6 +668,8 @@ int HCIClass::sendAclPkt(uint16_t handle, uint8_t cid, uint8_t plen, void* data)
 #endif
 
   _pendingPkt++;
+  int slot = connPendingSlot(handle, true);
+  if (slot >= 0) _connPending[slot].pending++;  // none free: counted in _pendingPkt only
   HCITransport.write(txBuffer, sizeof(aclHdr) + plen);
 
   return 0;
@@ -858,11 +864,37 @@ void HCIClass::handleAclDataPkt(uint8_t /*plen*/, uint8_t pdata[])
   _l2CapPduBufferSize = 0;
 }
 
-void HCIClass::handleNumCompPkts(uint16_t /*handle*/, uint16_t numPkts)
+// The slot counting this connection's pending packets, -1 if none. With claim, a connection
+// without one takes an empty slot or one of a closed connection.
+int HCIClass::connPendingSlot(uint16_t handle, bool claim)
 {
+  handle &= 0x0fff;
+  for (int i = 0; i < 8; i++) {
+    if (_connPending[i].handle == handle) return i;
+  }
+  if (!claim) return -1;
+  for (int i = 0; i < 8; i++) {
+    if (_connPending[i].handle == 0xffff || _connPending[i].pending == 0) {
+      _connPending[i].handle = handle;
+      _connPending[i].pending = 0;
+      return i;
+    }
+  }
+  return -1;
+}
+
+void HCIClass::handleNumCompPkts(uint16_t handle, uint16_t numPkts)
+{
+  // Never more than is still counted for that connection: after a disconnect freed its packets,
+  // a late report for them must not free them twice.
+  int slot = connPendingSlot(handle, false);
+  if (slot >= 0) {
+    if (numPkts > _connPending[slot].pending) numPkts = _connPending[slot].pending;
+    _connPending[slot].pending -= numPkts;
+  }
   if (numPkts && _pendingPkt > numPkts) {
     _pendingPkt -= numPkts;
-  } else {
+  } else if (numPkts) {
     _pendingPkt = 0;
   }
 }
@@ -885,6 +917,14 @@ void HCIClass::handleEventPkt(uint8_t /*plen*/, uint8_t pdata[])
       uint16_t handle;
       uint8_t reason;
     } *disconnComplete = (DisconnComplete*)&pdata[sizeof(HCIEventHdr)];
+
+    // The controller drops what the link still held (fork addition, see _connPending)
+    int slot = connPendingSlot(disconnComplete->handle, false);
+    if (slot >= 0) {
+      uint8_t held = _connPending[slot].pending;
+      _connPending[slot].pending = 0;
+      _pendingPkt = (_pendingPkt > held) ? _pendingPkt - held : 0;
+    }
 
     ATT.removeConnection(disconnComplete->handle, disconnComplete->reason);
     L2CAPSignaling.removeConnection(disconnComplete->handle, disconnComplete->reason);
