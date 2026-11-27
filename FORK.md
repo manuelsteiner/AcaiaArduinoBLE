@@ -57,7 +57,11 @@ Stop timing, build 5 (no curve) against build 6 (curve subscribed). Goal 36 g, B
 | Sample that crosses the predicted end → `OUT` low (serial log, bench, 7 stops) | 0–1 ms | pending |
 | Micra coffee shot, paddle, final yield | 35.8 g (26.9 s) | pending |
 | Micra coffee shot, hub-started, final yield | 36.2 g (27.5 s) | pending |
-| Hub shot, client radio cut mid-shot (no disconnect) | not tested | pending |
+| Hub shot, water through an empty basket (about 7 g/s) | not measured | stop in the same pass as the sample that crossed (`0xFF1A` seq 57, t 5.8 s, 34.8 g; `0xFF13` 5.8 s), final 38.0 g; 87 of 87 samples received |
+| Hub shot, client radio cut mid-shot (no disconnect) | not tested | not tested: a Linux client times out after 0.42 s (about 4 samples), too short to fill the buffers; worth testing with a phone |
+
+A water shot that stops by weight also teaches the offset (here about +2 g, from the fast flow), so
+the next coffee shot stops short unless its goal is raised by the same amount once.
 
 ## Remote runs (start from the hub)
 
