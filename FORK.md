@@ -214,14 +214,16 @@ shows it. A build without `secrets.h` works but never checks for updates (`0xFF1
 ```
 
 ```json
-{ "product": "shotstopper", "version": "3.3.0-pull.2", "build": 2,
-  "file": "shotstopper-3.3.0-pull.2.bin", "size": 1205824, "sha256": "<hex>", "sig": "<hex DER>" }
+{ "product": "shotstopper", "version": "3.3.1", "build": 7,
+  "file": "shotstopper-3.3.1.bin", "size": 1205824, "sha256": "<hex>", "sig": "<hex DER>" }
 ```
 
 `sig` is an ECDSA P-256 / SHA-256 signature over `product|build|version|file|size|sha256`, with
 the values exactly as in the manifest. To release:
 
-1. Raise `FW_BUILD` (and `FW_VERSION`) in `examples/shotStopper/version.h`, then commit.
+1. Raise `FW_BUILD` by 1 and `FW_VERSION` (3.3.1, 3.3.2, …, counting on from upstream's 3.3.0)
+   in `examples/shotStopper/version.h`, then commit. A test build gets a `-dev` suffix
+   (`3.3.2-dev`); the update host only has the stable `/shotstopper/`.
 2. Run `tools/build.sh release`.
 3. Run `tools/ota-release.sh`. It needs the private key, by default at
    `~/.config/pull-ota/shotstopper-ota.key.pem`. It writes `build-out/ota/shotstopper/`.
@@ -229,8 +231,9 @@ the values exactly as in the manifest. To release:
    `mv` it into place, so a device never reads a half-written one. The script prints the commands
    (target from `OTA_DEST`). The server has to send a `Content-Length`, which plain static files do.
 
-Images are named by version string (`shotstopper-3.3.0-pull.6.bin`) since build 6; builds 2–5
-were `shotstopper-<build>.bin`. The device only follows the manifest's `file`.
+Images are named by version (`shotstopper-3.3.1.bin`). Earlier ones were `shotstopper-<build>.bin`
+(builds 2–5) and `shotstopper-3.3.0-pull.6.bin` (build 6, versions `3.3.0-pull.N`). The device only
+follows the manifest's `file`, and compares only `build`.
 
 ## Fixes compared to upstream main
 
