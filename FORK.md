@@ -9,7 +9,8 @@ upstream changes are merged in from `upstream/main`.
 
 All characteristics are in the existing service `0x0FFE`. `0xFF11` (goal weight, read/write) is
 unchanged, so apps that only use it keep working. The new ones are read + notify, and notify only
-on state changes, never per weight sample.
+on state changes. The one exception is the weight curve `0xFF1A` (below), which notifies per scale
+sample.
 
 | UUID | Type | Meaning |
 |---|---|---|
@@ -24,6 +25,39 @@ always did for `0xFF11`; match characteristics by their last four hex digits.
 
 A flush gives status 1, 3, 4; a full shot 1, 2, 3, 4 (2 about 3 s after the start). A manual shot gives 1, 3, 4 and still reports time and yield; it never teaches the offset. Up to two
 clients can be connected at the same time (for example a display plus the companion app).
+
+### `0xFF1A` weight curve (notify only, 6 bytes, little endian, since build 6)
+
+| Bytes | Field | Meaning |
+|---|---|---|
+| 0–1 | `seq` uint16 | Sample index since the run started: 0, 1, 2, … It counts every scale sample, also the ones whose notify was dropped, so gaps show what a client missed |
+| 2–3 | `t` uint16 | Time since the run started in 0.1 s (`shot.shotTimer`, the clock the stop uses; it keeps running through the drip) |
+| 4–5 | `w` int16 | Weight in 0.1 g as the scale reports it, signed: readings before the tare takes effect and negative ones come through unchanged |
+
+One notify per scale sample (the Bookoo Themis Mini sends 10 per second), from the run's start
+until `0xFF14` is written, so the 3 s drip after the stop is included. Every run that sets status 1
+produces one: paddle shots, hub shots and manual shots (`0xFF16`). The ShotStopper cannot tell a
+paddle flush from a shot at its start, so a paddle flush gives a short curve too (status never 2,
+`0xFF13` under 3 s). Hub flush, detergent and water runs give none. A new run restarts `seq` at 0.
+
+- The first one or two samples can still show the pre-tare weight (the tare is sent at the start).
+- If the scale disconnects mid-run, the curve stops and `0xFF14` reads `0xFFFF`.
+- A client that connects mid-run gets the rest; `seq` shows where it joined.
+
+**The stop comes first.** A sample is sent in the same `loop()` pass it arrives in, after the stop
+decision, and only while more than half of the BLE controller's send buffers are free; otherwise it
+is dropped. A slow or vanished client can therefore never block `loop()` and delay the stop (without
+this check a notify waits for a free buffer). The serial log prints `curve: N samples, M dropped`
+at each run's end and the controller's buffer count at boot.
+
+Stop timing, build 5 (no curve) against build 6 (curve subscribed). Goal 36 g, Bookoo Themis Mini.
+
+| | Build 5 | Build 6 |
+|---|---|---|
+| Sample that crosses the predicted end → `OUT` low (serial log, bench, 7 stops) | 0–1 ms | pending |
+| Micra coffee shot, paddle, final yield | 35.8 g (26.9 s) | pending |
+| Micra coffee shot, hub-started, final yield | 36.2 g (27.5 s) | pending |
+| Hub shot, client radio cut mid-shot (no disconnect) | not tested | pending |
 
 ## Remote runs (start from the hub)
 
@@ -199,6 +233,11 @@ were `shotstopper-<build>.bin`. The device only follows the manifest's `file`.
 - ArduinoBLE (vendored in `vendor/ArduinoBLE`, 2.0.1): on ESP32, two HCI packets sent back to back
   were merged and the second one dropped. This lost notifications and scale commands, including
   the tare at shot start.
+- ArduinoBLE: notifications and indications went to every connection, including the scale's (we are
+  its central and it never subscribed); they now go only to the clients connected to us. Pending
+  send buffers are counted per connection, so a client that vanishes frees what its link held at
+  the disconnect; before, the count only came down with completed-packet reports. `HCI.aclPacketsFree()`
+  and `HCI.aclPacketsMax()` let the sketch drop a notify instead of waiting (used by `0xFF1A`).
 - Losing the scale disconnected every BLE client, not just the scale.
 - After a flush, the offset analysis stayed armed and could fire during the next shot, ending it
   early and learning a wrong offset. The offset is now only learned after a shot stopped by weight.

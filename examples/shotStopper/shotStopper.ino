@@ -22,6 +22,7 @@
 */
 
 #include <AcaiaArduinoBLE.h>
+#include <utility/HCI.h>  // aclPacketsFree() for the weight curve (added in the vendored ArduinoBLE)
 #include <EEPROM.h>
 
 #define MAX_OFFSET 5                // In case an error in brewing occured
@@ -167,6 +168,20 @@ struct Remote {
   bool paddleWasOn;         // for logging input changes while the hub owns the machine
 } remote = {};
 uint8_t lastRefusal = RF_NONE;
+
+// Weight curve (0xFF1A, notify only), see FORK.md: one notify per scale sample from the shot start
+// until the final yield (0xFF14). seq u16, t u16 (0.1 s since the shot started), w i16 (0.1 g), LE.
+// Sent after the stop decision, and only while the controller has spare buffers: a slow or lost
+// client misses samples (seq shows the gaps) and can never hold up the stop or the scale link.
+BLECharacteristic curveCharacteristic("0xFF1A", BLENotify, 6, true);
+struct Curve {
+  bool on;            // a brewing run started and its final yield is not reported yet
+  bool pending;       // a sample waits to be sent in this loop()
+  uint16_t seq;       // samples in this run, sent or not
+  uint16_t dropped;   // samples of this run not sent for lack of buffers
+  float start_s;      // the run's start, for t during the drip (shot.shotTimer stops at the end)
+  uint8_t v[6];
+} curve = {};
 uint8_t commandSeq = 0;     // counts every command, so a repeated refusal still notifies
 bool paddleOn(){ return !digitalRead(in); }  // active low, works without a scale
 bool hubOwnsMachine(){ return remote.kind || remote.hold; }
@@ -231,6 +246,7 @@ void setup() {
   // initialize the BLE hardware
   BLE.begin();
   BLE.setLocalName("shotStopper");
+  Serial.print("controller ACL buffers: "); Serial.println(HCI.aclPacketsMax());
   BLE.setEventHandler(BLEConnected, onBleConnected);
   BLE.setEventHandler(BLEDisconnected, onBleDisconnected);
   BLE.setAdvertisedService(weightService);
@@ -242,6 +258,7 @@ void setup() {
   weightService.addCharacteristic(manualCharacteristic);
   weightService.addCharacteristic(commandCharacteristic);
   weightService.addCharacteristic(runCharacteristic);
+  weightService.addCharacteristic(curveCharacteristic);
   updateSetup(weightService);  // 0xFF19, Improv service, advertising (replaces the one set above)
   BLE.addService(weightService);
   weightCharacteristic.writeValue(goalWeight);
@@ -280,6 +297,7 @@ void loop() {
       setLink(0);
       if(yieldDue_s){            // scale gone before the drip measurement
         yieldDue_s = 0;
+        curveEnd();
         yieldCharacteristic.writeValue((uint16_t)0xFFFF);
         setStatus(ST_COMPLETED);
       }
@@ -325,6 +343,8 @@ void setBrewingState(bool brewing){
     }
     Serial.println("Weight Timer End");
     yieldDue_s = 0;
+    curve.on = true; curve.pending = false; curve.seq = 0; curve.dropped = 0;
+    curve.start_s = shot.start_timestamp_s;
     setStatus(ST_BREWING);
   }else{
     Serial.print("ShotEnded by ");
@@ -467,6 +487,7 @@ void scaleConnected_task(){
       Serial.print(shot.expected_end_s);
     }
     Serial.println();
+    if(curve.on) curveSample();
   }
 
   if(!hubOwnsMachine()){  // the paddle code below is skipped while the hub owns the run
@@ -577,9 +598,13 @@ void scaleConnected_task(){
     setBrewingState(shot.brewing); 
   }
 
+  // After the stop decision above, so a curve notify never comes before it
+  if(curve.pending) curveSend();
+
   // Final yield for telemetry, DRIP_DELAY_S after every shot end
   if(yieldDue_s && seconds_f() > yieldDue_s){
     yieldDue_s = 0;
+    curveEnd();
     float y = currentWeight < 0 ? 0 : currentWeight;
     yieldCharacteristic.writeValue((uint16_t)(y * 10 + 0.5));
     setStatus(ST_COMPLETED);
@@ -619,6 +644,35 @@ void scaleConnected_task(){
     }
     Serial.println();
   }
+}
+
+// WEIGHT CURVE --------------------------------------------------------------
+void curveSample(){
+  float t = shot.brewing ? shot.shotTimer : seconds_f() - curve.start_s;
+  uint16_t tq = (uint16_t)constrain(lroundf(t * 10), 0, 0xFFFF);
+  int16_t wq = (int16_t)constrain(lroundf(currentWeight * 10), -32768, 32767);
+  uint16_t seq = curve.seq++;
+  memcpy(&curve.v[0], &seq, 2);  // the ESP32 is little-endian, like the characteristic
+  memcpy(&curve.v[2], &tq, 2);
+  memcpy(&curve.v[4], &wq, 2);
+  if(curve.pending) curve.dropped++;  // the last one was never sent (cannot happen today)
+  curve.pending = true;
+}
+
+void curveSend(){
+  curve.pending = false;
+  if(!curveCharacteristic.subscribed()) return;
+  // Keep half the controller's buffers for everything else: sendAclPkt() would wait for one
+  if(HCI.aclPacketsFree() > HCI.aclPacketsMax() / 2) curveCharacteristic.writeValue(curve.v, 6);
+  else curve.dropped++;
+}
+
+void curveEnd(){
+  if(!curve.on) return;
+  curve.on = false;
+  curve.pending = false;
+  Serial.print("curve: "); Serial.print(curve.seq); Serial.print(" samples, ");
+  Serial.print(curve.dropped); Serial.println(" dropped");
 }
 
 // REMOTE RUNS ---------------------------------------------------------------
