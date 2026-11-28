@@ -245,8 +245,8 @@ Images are named by version (`shotstopper-3.3.1.bin`). Earlier ones were `shotst
 follows the manifest's `file`, and compares only `build`.
 
 **From 3.3.1 (build 7) to 3.3.2, once.** 3.3.1 stores the staged build in 16 bits, so it keeps
-3003002 as 53882. 3.3.2 recognizes that as itself at its first boot and moves the update state to
-32-bit keys once it is marked valid. If 3.3.2 were rolled back to 3.3.1, 3.3.1 could not block it
+3003002 as 53882. 3.3.2 recognizes that as itself at its first boot, keeps its own state in 32-bit
+keys, and removes the old key once it is marked valid. If 3.3.2 were rolled back to 3.3.1, 3.3.1 could not block it
 (its 16-bit block never matches) and would install it again at each power-on; publish a 3.3.3 in
 that case. From 3.3.2 on, blocking works with the full build.
 
