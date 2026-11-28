@@ -192,9 +192,14 @@ static bool signatureOk(const String& msg, const char* sigHex){
   return ok;
 }
 
-// GET https?://UPDATE_HOST UPDATE_DIR file. Returns the HTTP status, or <= 0 on failure.
+// UPDATE_HOST is "host[:port]" (HTTPS, plain HTTP as fallback) or "http://host[:port]" (plain
+// HTTP only, e.g. a server on the LAN). Either way the signature is what makes an image trusted.
+static bool updatePlainHttp(){ return strncmp(UPDATE_HOST, "http://", 7) == 0; }
+static const char* updateHostName(){ return UPDATE_HOST + (updatePlainHttp() ? 7 : 0); }
+
+// GET https?://host UPDATE_DIR file. Returns the HTTP status, or <= 0 on failure.
 static int httpOpen(HTTPClient& http, NetworkClient& tcp, NetworkClientSecure& tls, bool https, const char* file){
-  String url = String(https ? "https://" : "http://") + UPDATE_HOST + UPDATE_DIR + file;
+  String url = String(https ? "https://" : "http://") + updateHostName() + UPDATE_DIR + file;
   http.setConnectTimeout(HTTP_TIMEOUT_MS);
   http.setTimeout(HTTP_TIMEOUT_MS);
   if(https){
@@ -209,7 +214,7 @@ static int httpOpen(HTTPClient& http, NetworkClient& tcp, NetworkClientSecure& t
 
 // One check: manifest, then the image. Wi-Fi must be up.
 static void checkAndDownload(){
-  bool https = ESP.getFreeHeap() >= HEAP_MIN_TLS && ESP.getMaxAllocHeap() >= BLOCK_MIN_TLS;
+  bool https = !updatePlainHttp() && ESP.getFreeHeap() >= HEAP_MIN_TLS && ESP.getMaxAllocHeap() >= BLOCK_MIN_TLS;
   String manifest;
   for(int attempt = 0; attempt < 2 && !manifest.length(); attempt++){
     if(attempt == 1){

@@ -209,8 +209,10 @@ progress 7, flags 8, reserved 9, free heap 10–13, min free heap 14–17.
 ### Update host
 
 The host name is not in the repo. Copy `examples/shotStopper/secrets.example.h` to `secrets.h`
-(git-ignored) and set `UPDATE_HOST`, e.g. `updates.example.com`. It is compiled in; the boot log
-shows it. A build without `secrets.h` works but never checks for updates (`0xFF19` state stays
+(git-ignored) and set `UPDATE_HOST`: `updates.example.com` (HTTPS, plain HTTP as fallback) or
+`http://192.168.1.10:8091` (plain HTTP only, for a server on the LAN; a port is allowed in both).
+It is compiled in; the boot log shows it. From 3.3.2 the ShotStopper uses pull-web on the LAN;
+up to 3.3.1 it used a separate HTTPS host. A build without `secrets.h` works but never checks for updates (`0xFF19` state stays
 `0`), and `tools/ota-release.sh` refuses to package it. CI builds have no `secrets.h`.
 
 ### Server layout and releasing
