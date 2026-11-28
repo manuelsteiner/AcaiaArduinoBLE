@@ -5,10 +5,7 @@
 #   tools/ota-release.sh [key.pem]    # then, where the private key is (default below)
 #
 # Output: build-out/ota/shotstopper/{manifest.json, shotstopper-<version>.bin}
-# Upload both into /shotstopper/ on the update host: the .bin first, the manifest last and moved
-# into place, so a device never sees a manifest whose image is not there yet (the script prints
-# the commands). Serve them with a Content-Length (plain static files do). See FORK.md,
-# "Updates over Wi-Fi".
+# Then upload both to pull-web with tools/ota-upload.sh. See FORK.md, "Updates over Wi-Fi".
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -62,11 +59,4 @@ cat > "$OUT/manifest.json" <<EOF
 }
 EOF
 echo "$VERSION, $SIZE bytes, signature verified"
-DEST="${OTA_DEST:-root@web.lan:/opt/service-deployment/pull-updates/shotstopper}"
-cat <<EOF
-upload (the .bin first, then the manifest via /tmp and mv):
-  cd $OUT
-  scp $FILE ${DEST%%:*}:${DEST#*:}/
-  scp manifest.json ${DEST%%:*}:/tmp/manifest.json
-  ssh ${DEST%%:*} 'mv /tmp/manifest.json ${DEST#*:}/manifest.json'
-EOF
+echo "upload: tools/ota-upload.sh (to pull-web, then checks what it serves)"

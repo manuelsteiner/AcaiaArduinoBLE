@@ -239,9 +239,11 @@ the values exactly as in the manifest. To release:
 2. Run `tools/build.sh release`.
 3. Run `tools/ota-release.sh`. It needs the private key, by default at
    `~/.config/pull-ota/shotstopper-ota.key.pem`. It writes `build-out/ota/shotstopper/`.
-4. Upload the `.bin` first and `manifest.json` last: copy the manifest to `/tmp` on the server and
-   `mv` it into place, so a device never reads a half-written one. The script prints the commands
-   (target from `OTA_DEST`). The server has to send a `Content-Length`, which plain static files do.
+4. Run `tools/ota-upload.sh`. It uploads manifest and image to pull-web's `shotstopper` channel
+   (`POST /api/v1/firmware`, with the upload key from `~/.config/pull-ota/`), and pull-web checks
+   size, hash and signature before it serves them. The script then fetches both at the device's
+   URLs and compares them with the release. Up to 3.3.3 the files were copied to a static host
+   instead (the image first, the manifest last).
 
 Images are named by version (`shotstopper-3.3.1.bin`). Earlier ones were `shotstopper-<build>.bin`
 (builds 2–5) and `shotstopper-3.3.0-pull.6.bin` (build 6, versions `3.3.0-pull.N`). The device only
