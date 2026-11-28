@@ -215,7 +215,7 @@ It is compiled in; the boot log shows it. `UPDATE_FALLBACK_HOST` (optional, same
 asked only when `UPDATE_HOST` gives no HTTP answer at all (no connection, timeout), so a device
 whose update host moved or cannot be reached still gets a fixed release; the image then comes from
 the fallback host too, and `0xFF19` flags bit 3 is set. Any HTTP answer (even a 404) counts as
-reached. From 3.3.2 the ShotStopper uses pull-web on the LAN;
+reached. From 3.3.3 the ShotStopper uses pull-web on the LAN (old host as fallback);
 up to 3.3.1 it used a separate HTTPS host. A build without `secrets.h` works but never checks for updates (`0xFF19` state stays
 `0`), and `tools/ota-release.sh` refuses to package it. CI builds have no `secrets.h`.
 
