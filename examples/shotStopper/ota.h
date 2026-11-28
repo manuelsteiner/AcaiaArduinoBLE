@@ -26,6 +26,9 @@
 #ifndef UPDATE_HOST
 #define UPDATE_HOST ""                 // no host: no update checks
 #endif
+#ifndef UPDATE_FALLBACK_HOST
+#define UPDATE_FALLBACK_HOST ""        // asked only when UPDATE_HOST gives no answer at all
+#endif
 
 #define UPDATE_DIR "/shotstopper/"
 #define UPDATE_PRODUCT "shotstopper"
@@ -106,6 +109,7 @@ typedef enum {
 #define UPF_WIFI_SET 0x01   // credentials stored
 #define UPF_HTTPS 0x02      // the last manifest came over HTTPS (0 = HTTP fallback)
 #define UPF_IMPROV_BLE 0x04 // BLE Wi-Fi setup window open
+#define UPF_FALLBACK 0x08   // the last check got no answer from UPDATE_HOST and used the fallback host
 
 // Shared between loop() (core 1) and the update task (core 0)
 volatile uint8_t upState = UP_IDLE, upProgress = 0, upFlags = 0;
@@ -192,14 +196,15 @@ static bool signatureOk(const String& msg, const char* sigHex){
   return ok;
 }
 
-// UPDATE_HOST is "host[:port]" (HTTPS, plain HTTP as fallback) or "http://host[:port]" (plain
-// HTTP only, e.g. a server on the LAN). Either way the signature is what makes an image trusted.
-static bool updatePlainHttp(){ return strncmp(UPDATE_HOST, "http://", 7) == 0; }
-static const char* updateHostName(){ return UPDATE_HOST + (updatePlainHttp() ? 7 : 0); }
+// A host is "host[:port]" (HTTPS, plain HTTP as fallback) or "http://host[:port]" (plain HTTP
+// only, e.g. a server on the LAN). Either way the signature is what makes an image trusted.
+static bool hostPlainHttp(const char* h){ return strncmp(h, "http://", 7) == 0; }
+static const char* hostName(const char* h){ return h + (hostPlainHttp(h) ? 7 : 0); }
+static const char* upHost = UPDATE_HOST;  // this check's host: the image comes from where the manifest did
 
-// GET https?://host UPDATE_DIR file. Returns the HTTP status, or <= 0 on failure.
+// GET https?://upHost UPDATE_DIR file. Returns the HTTP status, or <= 0 on failure.
 static int httpOpen(HTTPClient& http, NetworkClient& tcp, NetworkClientSecure& tls, bool https, const char* file){
-  String url = String(https ? "https://" : "http://") + updateHostName() + UPDATE_DIR + file;
+  String url = String(https ? "https://" : "http://") + hostName(upHost) + UPDATE_DIR + file;
   http.setConnectTimeout(HTTP_TIMEOUT_MS);
   http.setTimeout(HTTP_TIMEOUT_MS);
   if(https){
@@ -212,20 +217,38 @@ static int httpOpen(HTTPClient& http, NetworkClient& tcp, NetworkClientSecure& t
   return http.GET();
 }
 
-// One check: manifest, then the image. Wi-Fi must be up.
-static void checkAndDownload(){
-  bool https = !updatePlainHttp() && ESP.getFreeHeap() >= HEAP_MIN_TLS && ESP.getMaxAllocHeap() >= BLOCK_MIN_TLS;
-  String manifest;
-  for(int attempt = 0; attempt < 2 && !manifest.length(); attempt++){
+// The manifest from one host into `manifest`. Returns the HTTP status of the last attempt,
+// <= 0 if the host gave no HTTP answer at all.
+static int fetchManifest(const char* host, String& manifest, bool& https){
+  upHost = host;
+  https = !hostPlainHttp(host) && ESP.getFreeHeap() >= HEAP_MIN_TLS && ESP.getMaxAllocHeap() >= BLOCK_MIN_TLS;
+  int code = 0;
+  for(int attempt = 0; attempt < 2 && !manifest.length() && !upAbort; attempt++){
     if(attempt == 1){
       if(!https) break;
       https = false;                // HTTPS failed: the signature still protects the image
       netLog("HTTPS failed, trying HTTP");
     }
     HTTPClient http; NetworkClient tcp; NetworkClientSecure tls;
-    int code = httpOpen(http, tcp, tls, https, "manifest.json");
+    code = httpOpen(http, tcp, tls, https, "manifest.json");
     if(code == 200 && http.getSize() > 0 && http.getSize() <= MANIFEST_MAX) manifest = http.getString();
     http.end();
+  }
+  return code;
+}
+
+// One check: manifest, then the image. Wi-Fi must be up.
+static void checkAndDownload(){
+  String manifest;
+  bool https = false;
+  upFlags &= ~UPF_FALLBACK;
+  int code = fetchManifest(UPDATE_HOST, manifest, https);
+  // No answer at all (no connection, timeout): the fallback host, so a device whose update host
+  // moved or is out of reach still gets the release that fixes it. Any HTTP answer counts as reached.
+  if(!manifest.length() && code <= 0 && UPDATE_FALLBACK_HOST[0] && !upAbort){
+    Serial.printf("update: no answer from %s (%d), trying %s\n", UPDATE_HOST, code, UPDATE_FALLBACK_HOST);
+    upFlags |= UPF_FALLBACK;
+    fetchManifest(UPDATE_FALLBACK_HOST, manifest, https);
   }
   if(upAbort){ upState = UP_ABORTED; return; }
   if(!manifest.length()){ upState = UP_SERVER; return; }
@@ -567,8 +590,9 @@ void updateSetup(BLEService& mainService){
   Preferences w; w.begin("wifi", true);
   if(w.isKey("ssid")) upFlags |= UPF_WIFI_SET;
   w.end();
-  Serial.printf("firmware %s (build %lu), updates from %s\n", FW_VERSION, (unsigned long)FW_BUILD,
-                UPDATE_HOST[0] ? UPDATE_HOST : "nowhere (no secrets.h)");
+  Serial.printf("firmware %s (build %lu), updates from %s%s%s\n", FW_VERSION, (unsigned long)FW_BUILD,
+                UPDATE_HOST[0] ? UPDATE_HOST : "nowhere (no secrets.h)",
+                UPDATE_FALLBACK_HOST[0] ? ", fallback " : "", UPDATE_FALLBACK_HOST);
   // Idle priority: the TLS handshake computes for seconds without yielding, and at priority 1 it
   // starves IDLE0 until the task watchdog resets the board. At 0 they share the core.
   xTaskCreatePinnedToCore(updateTask, "update", 12288, NULL, tskIDLE_PRIORITY, NULL, 0);

@@ -195,7 +195,7 @@ Builds are computed from the version: `(major*1000 + minor)*1000 + patch`, so 3.
 | 8–11 | blocked build | rolled back once, never installed again, `0` = none |
 | 12 | state | `0` not run, `1` checking, `2` downloading, `3` staged, `4` up to date, `5` no Wi-Fi set, `6` Wi-Fi failed, `7` server unreachable, `8` bad or unsigned manifest, `9` download failed, `10` aborted (machine in use), `11` skipped: low memory, `12` skipped: the last check crashed |
 | 13 | progress | download in %, `0`–`100` |
-| 14 | flags | bit 0 Wi-Fi set, bit 1 the last manifest came over HTTPS, bit 2 BLE Wi-Fi setup open |
+| 14 | flags | bit 0 Wi-Fi set, bit 1 the last manifest came over HTTPS, bit 2 BLE Wi-Fi setup open, bit 3 the last check got no answer from the update host and used the fallback host (since 3.3.3) |
 | 15 | reserved | `0` |
 | 16–19 | free heap | bytes, now |
 | 20–23 | min free heap | bytes, lowest since boot |
@@ -211,7 +211,11 @@ progress 7, flags 8, reserved 9, free heap 10–13, min free heap 14–17.
 The host name is not in the repo. Copy `examples/shotStopper/secrets.example.h` to `secrets.h`
 (git-ignored) and set `UPDATE_HOST`: `updates.example.com` (HTTPS, plain HTTP as fallback) or
 `http://192.168.1.10:8091` (plain HTTP only, for a server on the LAN; a port is allowed in both).
-It is compiled in; the boot log shows it. From 3.3.2 the ShotStopper uses pull-web on the LAN;
+It is compiled in; the boot log shows it. `UPDATE_FALLBACK_HOST` (optional, same forms) is
+asked only when `UPDATE_HOST` gives no HTTP answer at all (no connection, timeout), so a device
+whose update host moved or cannot be reached still gets a fixed release; the image then comes from
+the fallback host too, and `0xFF19` flags bit 3 is set. Any HTTP answer (even a 404) counts as
+reached. From 3.3.2 the ShotStopper uses pull-web on the LAN;
 up to 3.3.1 it used a separate HTTPS host. A build without `secrets.h` works but never checks for updates (`0xFF19` state stays
 `0`), and `tools/ota-release.sh` refuses to package it. CI builds have no `secrets.h`.
 
@@ -246,11 +250,11 @@ Images are named by version (`shotstopper-3.3.1.bin`). Earlier ones were `shotst
 (builds 2–5) and `shotstopper-3.3.0-pull.6.bin` (build 6, versions `3.3.0-pull.N`). The device only
 follows the manifest's `file`, and compares only `build`.
 
-**From 3.3.1 (build 7) to 3.3.2, once.** 3.3.1 stores the staged build in 16 bits, so it keeps
-3003002 as 53882. 3.3.2 recognizes that as itself at its first boot, keeps its own state in 32-bit
-keys, and removes the old key once it is marked valid. If 3.3.2 were rolled back to 3.3.1, 3.3.1 could not block it
-(its 16-bit block never matches) and would install it again at each power-on; publish a 3.3.3 in
-that case. From 3.3.2 on, blocking works with the full build.
+**From 3.3.1 (build 7) to 3.3.3, once** (3.3.2 was never installed). 3.3.1 stores the staged
+build in 16 bits, so it keeps 3003003 as 53883. 3.3.3 recognizes that as itself at its first boot, keeps its own state in 32-bit
+keys, and removes the old key once it is marked valid. If 3.3.3 were rolled back to 3.3.1, 3.3.1 could not block it
+(its 16-bit block never matches) and would install it again at each power-on; publish a fixed
+release in that case. From 3.3.3 on, blocking works with the full build.
 
 ## Fixes compared to upstream main
 

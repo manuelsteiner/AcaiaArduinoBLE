@@ -36,6 +36,8 @@ HOST="$(sed -n 's/^#define UPDATE_HOST "\(.*\)"$/\1/p' "$SECRETS_H" 2>/dev/null 
 [ -n "$HOST" ] || { echo "no UPDATE_HOST in $SECRETS_H (see secrets.example.h)" >&2; exit 1; }
 [ "$SECRETS_H" -ot "$BIN" ] || { echo "secrets.h is newer than the build, rebuild first" >&2; exit 1; }
 grep -qaF "$HOST" "$BIN" || { echo "$BIN was built without update host $HOST" >&2; exit 1; }
+FALLBACK="$(sed -n 's/^#define UPDATE_FALLBACK_HOST "\(.*\)"$/\1/p' "$SECRETS_H" 2>/dev/null || true)"
+[ -z "$FALLBACK" ] || grep -qaF "$FALLBACK" "$BIN" || { echo "$BIN was built without fallback host $FALLBACK" >&2; exit 1; }
 
 FILE="$PRODUCT-$VERSION.bin"   # the version string the hub shows; the firmware allows [A-Za-z0-9._-]
 SIZE="$(stat -c %s "$BIN")"
