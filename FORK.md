@@ -182,22 +182,29 @@ Improv requires its service and its service data (`0x4677`) in the advertisement
 name `shotStopper` and `0x0FFE` moved to the scan response. Active scanners, such as the hub and
 phones, still match on either.
 
-### `0xFF19` update status (read + notify, 18 bytes, little endian)
+### `0xFF19` update status (read + notify, 24 bytes, little endian)
+
+Builds are computed from the version: `(major*1000 + minor)*1000 + patch`, so 3.3.2 is 3003002
+(the hub uses the same rule). Up to 3.3.1 they were counted by hand (up to 7) and `0xFF19` was
+18 bytes (v1, below). Clients tell the two layouts apart by length.
 
 | Bytes | Field | Values |
 |---|---|---|
-| 0–1 | running build | `FW_BUILD` from `version.h` |
-| 2–3 | staged build | starts with the next power-on, `0` = none |
-| 4–5 | blocked build | rolled back once, never installed again, `0` = none |
-| 6 | state | `0` not run, `1` checking, `2` downloading, `3` staged, `4` up to date, `5` no Wi-Fi set, `6` Wi-Fi failed, `7` server unreachable, `8` bad or unsigned manifest, `9` download failed, `10` aborted (machine in use), `11` skipped: low memory, `12` skipped: the last check crashed |
-| 7 | progress | download in %, `0`–`100` |
-| 8 | flags | bit 0 Wi-Fi set, bit 1 the last manifest came over HTTPS, bit 2 BLE Wi-Fi setup open |
-| 9 | reserved | `0` |
-| 10–13 | free heap | bytes, now |
-| 14–17 | min free heap | bytes, lowest since boot |
+| 0–3 | running build | from `FW_VERSION` in `version.h` |
+| 4–7 | staged build | starts with the next power-on, `0` = none |
+| 8–11 | blocked build | rolled back once, never installed again, `0` = none |
+| 12 | state | `0` not run, `1` checking, `2` downloading, `3` staged, `4` up to date, `5` no Wi-Fi set, `6` Wi-Fi failed, `7` server unreachable, `8` bad or unsigned manifest, `9` download failed, `10` aborted (machine in use), `11` skipped: low memory, `12` skipped: the last check crashed |
+| 13 | progress | download in %, `0`–`100` |
+| 14 | flags | bit 0 Wi-Fi set, bit 1 the last manifest came over HTTPS, bit 2 BLE Wi-Fi setup open |
+| 15 | reserved | `0` |
+| 16–19 | free heap | bytes, now |
+| 20–23 | min free heap | bytes, lowest since boot |
 
-The status notifies when bytes 0–9 change. The heap bytes are refreshed only then, so the min free
-heap covers everything up to the last state change (a check or download included).
+The status notifies when bytes 0–15 change. The heap bytes are refreshed only then, so the min
+free heap covers everything up to the last state change (a check or download included).
+
+v1 (up to 3.3.1, 18 bytes): running, staged and blocked build as uint16 at 0, 2, 4; state 6,
+progress 7, flags 8, reserved 9, free heap 10–13, min free heap 14–17.
 
 ### Update host
 
@@ -221,9 +228,11 @@ shows it. A build without `secrets.h` works but never checks for updates (`0xFF1
 `sig` is an ECDSA P-256 / SHA-256 signature over `product|build|version|file|size|sha256`, with
 the values exactly as in the manifest. To release:
 
-1. Raise `FW_BUILD` by 1 and `FW_VERSION` (3.3.1, 3.3.2, …, counting on from upstream's 3.3.0)
-   in `examples/shotStopper/version.h`, then commit. A test build gets a `-dev` suffix
-   (`3.3.2-dev`); the update host only has the stable `/shotstopper/`.
+1. Raise `FW_VERSION` (3.3.2, 3.3.3, …, counting on from upstream's 3.3.0) in
+   `examples/shotStopper/version.h`, then commit. The build follows from it; nothing else to
+   count. Every image published is a new version, plain `x.y.z`: channels on the server tell test
+   from release apart, not suffixes. The device refuses a manifest whose `build` is not the one
+   its `version` gives.
 2. Run `tools/build.sh release`.
 3. Run `tools/ota-release.sh`. It needs the private key, by default at
    `~/.config/pull-ota/shotstopper-ota.key.pem`. It writes `build-out/ota/shotstopper/`.
@@ -234,6 +243,12 @@ the values exactly as in the manifest. To release:
 Images are named by version (`shotstopper-3.3.1.bin`). Earlier ones were `shotstopper-<build>.bin`
 (builds 2–5) and `shotstopper-3.3.0-pull.6.bin` (build 6, versions `3.3.0-pull.N`). The device only
 follows the manifest's `file`, and compares only `build`.
+
+**From 3.3.1 (build 7) to 3.3.2, once.** 3.3.1 stores the staged build in 16 bits, so it keeps
+3003002 as 53882. 3.3.2 recognizes that as itself at its first boot and moves the update state to
+32-bit keys once it is marked valid. If 3.3.2 were rolled back to 3.3.1, 3.3.1 could not block it
+(its 16-bit block never matches) and would install it again at each power-on; publish a 3.3.3 in
+that case. From 3.3.2 on, blocking works with the full build.
 
 ## Fixes compared to upstream main
 

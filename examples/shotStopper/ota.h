@@ -111,14 +111,16 @@ typedef enum {
 volatile uint8_t upState = UP_IDLE, upProgress = 0, upFlags = 0;
 volatile bool upAbort = false;      // set by loop() while the machine is in use
 volatile bool upCheckDone = false;  // first check of this power-on finished (any result)
-volatile uint16_t upStaged = 0, upBlocked = 0;
+volatile uint32_t upStaged = 0, upBlocked = 0;
 // Improv -> task: credentials to test and store; result 1 = ok, 2 = failed
 char provSsid[33], provPass[65];
 volatile bool provRequest = false;
 volatile uint8_t provResult = 0;
 
-// 0xFF19: build(2) staged(2) blocked(2) state progress flags 0 freeHeap(4) minFreeHeap(4), LE
-#define UPDATE_STATUS_LEN 18
+// 0xFF19 v2: build(4) staged(4) blocked(4) state progress flags 0 freeHeap(4) minFreeHeap(4), LE.
+// Up to 3.3.1 it was 18 bytes with 16-bit builds; clients tell the two apart by length.
+#define UPDATE_STATUS_LEN 24
+#define UPDATE_STATUS_KEY 16              // bytes 0-15: a change there notifies, heap bytes ride along
 BLECharacteristic updateCharacteristic("0xFF19", BLERead | BLENotify, UPDATE_STATUS_LEN, true);
 
 // UPDATE TASK ---------------------------------------------------------------
@@ -224,7 +226,7 @@ static void checkAndDownload(){
   if(!manifest.length()){ upState = UP_SERVER; return; }
   if(https) upFlags |= UPF_HTTPS; else upFlags &= ~UPF_HTTPS;
 
-  char product[24], build[8], version[32], file[48], size[12], sha[65], sig[150];
+  char product[24], build[12], version[32], file[48], size[12], sha[65], sig[150];
   if(!jsonGet(manifest, "product", product, sizeof product) || !jsonGet(manifest, "build", build, sizeof build)
   || !jsonGet(manifest, "version", version, sizeof version) || !jsonGet(manifest, "file", file, sizeof file)
   || !jsonGet(manifest, "size", size, sizeof size) || !jsonGet(manifest, "sha256", sha, sizeof sha)
@@ -242,7 +244,9 @@ static void checkAndDownload(){
   if(strcmp(product, UPDATE_PRODUCT) || strlen(sha) != 64 || !slot || len == 0 || len > slot->size){
     netLog("manifest not for this device"); upState = UP_BAD_MANIFEST; return;
   }
-  Serial.printf("update: server has build %lu (%s), running %d\n", (unsigned long)b, version, FW_BUILD);
+  // The build must be the one its version gives, as the release script computes it
+  if(b != fwBuildOf(version)){ netLog("build does not match the version"); upState = UP_BAD_MANIFEST; return; }
+  Serial.printf("update: server has %s, running %s\n", version, FW_VERSION);
   if(b <= FW_BUILD || b == upBlocked){ upState = UP_CURRENT; return; }
 
   upState = UP_DOWNLOADING;
@@ -292,10 +296,10 @@ static void checkAndDownload(){
   if(!Update.end()){                // checks the image and selects the slot for the next boot
     netLog("image rejected"); upState = UP_DOWNLOAD_FAILED; return;
   }
-  Preferences p; p.begin("ota", false); p.putUShort("staged", b); p.end();
+  Preferences p; p.begin("ota", false); p.putUInt("staged32", b); p.end();
   upStaged = b;
   upState = UP_STAGED;
-  Serial.printf("update: build %lu staged, starts with the next power-on\n", (unsigned long)b);
+  Serial.printf("update: %s staged, starts with the next power-on\n", version);
 }
 
 static void updateCheck(){
@@ -324,13 +328,19 @@ static void updateCheck(){
 static void updateTask(void*){
   // A staged build that is not running now was rolled back: never install it again.
   Preferences p; p.begin("ota", false);
-  upBlocked = p.getUShort("blocked", 0);
-  uint16_t staged = p.getUShort("staged", 0);
+  // Builds up to 3.3.1 kept 16-bit "staged"/"blocked". Their "blocked" (a hand-counted build) can
+  // never match a computed one. Their "staged" is a computed build cut to 16 bits: if it is ours,
+  // this is our first boot after an update from 3.3.1. It stays until we are marked valid, so a
+  // rollback to 3.3.1 still finds it.
+  if(p.isKey("blocked")) p.remove("blocked");
+  upBlocked = p.getUInt("blocked32", 0);
+  uint32_t staged = p.getUInt("staged32", 0);
+  if(!staged && p.isKey("staged") && p.getUShort("staged", 0) == (uint16_t)FW_BUILD) staged = FW_BUILD;
   if(staged && staged != FW_BUILD){
     upBlocked = staged;
-    p.putUShort("blocked", staged);
-    p.remove("staged");
-    Serial.printf("update: build %d was rolled back, blocked\n", staged);
+    p.putUInt("blocked32", staged);
+    p.remove("staged32");
+    Serial.printf("update: build %lu was rolled back, blocked\n", (unsigned long)staged);
   }
   bool crashed = p.getBool("busy", false) && esp_reset_reason() != ESP_RST_POWERON;
   p.putBool("busy", false);
@@ -552,7 +562,7 @@ void updateSetup(BLEService& mainService){
   Preferences w; w.begin("wifi", true);
   if(w.isKey("ssid")) upFlags |= UPF_WIFI_SET;
   w.end();
-  Serial.printf("firmware %s (build %d), updates from %s\n", FW_VERSION, FW_BUILD,
+  Serial.printf("firmware %s (build %lu), updates from %s\n", FW_VERSION, (unsigned long)FW_BUILD,
                 UPDATE_HOST[0] ? UPDATE_HOST : "nowhere (no secrets.h)");
   // Idle priority: the TLS handshake computes for seconds without yielding, and at priority 1 it
   // starves IDLE0 until the task watchdog resets the board. At 0 they share the core.
@@ -572,7 +582,8 @@ static void markValidWhenHealthy(){
   && st == ESP_OTA_IMG_PENDING_VERIFY){
     esp_ota_mark_app_valid_cancel_rollback();
     Preferences p; p.begin("ota", false);
-    if(p.getUShort("staged", 0) == FW_BUILD) p.remove("staged");
+    if(p.getUInt("staged32", 0) == FW_BUILD) p.remove("staged32");
+    if(p.isKey("staged")) p.remove("staged");  // left by 3.3.1, see updateTask()
     p.end();
     Serial.println("update: new firmware marked valid");
   }
@@ -582,13 +593,16 @@ static void markValidWhenHealthy(){
 static void publishUpdateStatus(){
   uint32_t fh = ESP.getFreeHeap(), mh = ESP.getMinFreeHeap();
   uint8_t flags = upFlags | (improvBleWindow() ? UPF_IMPROV_BLE : 0);
-  uint8_t v[UPDATE_STATUS_LEN] = {
-    (uint8_t)FW_BUILD, (uint8_t)(FW_BUILD >> 8), (uint8_t)upStaged, (uint8_t)(upStaged >> 8),
-    (uint8_t)upBlocked, (uint8_t)(upBlocked >> 8), upState, upProgress, flags, 0,
-    (uint8_t)fh, (uint8_t)(fh >> 8), (uint8_t)(fh >> 16), (uint8_t)(fh >> 24),
-    (uint8_t)mh, (uint8_t)(mh >> 8), (uint8_t)(mh >> 16), (uint8_t)(mh >> 24)};
+  uint32_t build = FW_BUILD, staged = upStaged, blocked = upBlocked;
+  uint8_t v[UPDATE_STATUS_LEN] = {0};
+  memcpy(&v[0], &build, 4);              // the ESP32 is little-endian, like the characteristic
+  memcpy(&v[4], &staged, 4);
+  memcpy(&v[8], &blocked, 4);
+  v[12] = upState; v[13] = upProgress; v[14] = flags;
+  memcpy(&v[16], &fh, 4);
+  memcpy(&v[20], &mh, 4);
   const uint8_t* cur = updateCharacteristic.value();
-  if(memcmp(v, cur, 10) != 0) updateCharacteristic.writeValue(v, UPDATE_STATUS_LEN);
+  if(memcmp(v, cur, UPDATE_STATUS_KEY) != 0) updateCharacteristic.writeValue(v, UPDATE_STATUS_LEN);
 }
 
 // Call every loop()

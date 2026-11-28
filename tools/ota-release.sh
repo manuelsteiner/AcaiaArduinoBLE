@@ -24,8 +24,11 @@ PRODUCT=shotstopper
 [ "$VERSION_H" -ot "$BIN" ] || { echo "version.h is newer than the build, rebuild first" >&2; exit 1; }
 
 VERSION="$(sed -n 's/^#define FW_VERSION "\(.*\)"$/\1/p' "$VERSION_H")"
-BUILD="$(sed -n 's/^#define FW_BUILD \([0-9]\+\)$/\1/p' "$VERSION_H")"
-[ -n "$VERSION" ] && [ -n "$BUILD" ] || { echo "cannot read FW_VERSION/FW_BUILD" >&2; exit 1; }
+# The build follows from the version, as in version.h and on the hub:
+# (major*1000 + minor)*1000 + patch, each part 0-999
+[[ "$VERSION" =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]] \
+  || { echo "FW_VERSION '$VERSION' is not x.y.z (each part 0-999)" >&2; exit 1; }
+BUILD=$(( (10#${BASH_REMATCH[1]} * 1000 + 10#${BASH_REMATCH[2]}) * 1000 + 10#${BASH_REMATCH[3]} ))
 # The image must carry the same version (the firmware prints it; this catches a stale build)
 grep -qaF "$VERSION" "$BIN" || { echo "$BIN does not contain version $VERSION" >&2; exit 1; }
 # An image without the update host would install and then never update again (USB only)
@@ -58,7 +61,7 @@ cat > "$OUT/manifest.json" <<EOF
   "sig": "$SIG"
 }
 EOF
-echo "build $BUILD ($VERSION), $SIZE bytes, signature verified"
+echo "$VERSION, $SIZE bytes, signature verified"
 DEST="${OTA_DEST:-root@web.lan:/opt/service-deployment/pull-updates/shotstopper}"
 cat <<EOF
 upload (the .bin first, then the manifest via /tmp and mv):
