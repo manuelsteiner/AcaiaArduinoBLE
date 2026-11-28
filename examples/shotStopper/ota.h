@@ -242,11 +242,11 @@ static void checkAndDownload(){
   String manifest;
   bool https = false;
   upFlags &= ~UPF_FALLBACK;
-  int code = fetchManifest(UPDATE_HOST, manifest, https);
+  int answer = fetchManifest(UPDATE_HOST, manifest, https);
   // No answer at all (no connection, timeout): the fallback host, so a device whose update host
   // moved or is out of reach still gets the release that fixes it. Any HTTP answer counts as reached.
-  if(!manifest.length() && code <= 0 && UPDATE_FALLBACK_HOST[0] && !upAbort){
-    Serial.printf("update: no answer from %s (%d), trying %s\n", UPDATE_HOST, code, UPDATE_FALLBACK_HOST);
+  if(!manifest.length() && answer <= 0 && UPDATE_FALLBACK_HOST[0] && !upAbort){
+    Serial.printf("update: no answer from %s (%d), trying %s\n", UPDATE_HOST, answer, UPDATE_FALLBACK_HOST);
     upFlags |= UPF_FALLBACK;
     fetchManifest(UPDATE_FALLBACK_HOST, manifest, https);
   }
