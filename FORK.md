@@ -185,8 +185,7 @@ phones, still match on either.
 ### `0xFF19` update status (read + notify, 24 bytes, little endian)
 
 Builds are computed from the version: `(major*1000 + minor)*1000 + patch`, so 3.3.2 is 3003002
-(the hub uses the same rule). Up to 3.3.1 they were counted by hand (up to 7) and `0xFF19` was
-18 bytes (v1, below). Clients tell the two layouts apart by length.
+(the hub uses the same rule). Up to 3.3.1 they were counted by hand (up to 7).
 
 | Bytes | Field | Values |
 |---|---|---|
@@ -202,9 +201,6 @@ Builds are computed from the version: `(major*1000 + minor)*1000 + patch`, so 3.
 
 The status notifies when bytes 0–15 change. The heap bytes are refreshed only then, so the min
 free heap covers everything up to the last state change (a check or download included).
-
-v1 (up to 3.3.1, 18 bytes): running, staged and blocked build as uint16 at 0, 2, 4; state 6,
-progress 7, flags 8, reserved 9, free heap 10–13, min free heap 14–17.
 
 ### Update host
 
