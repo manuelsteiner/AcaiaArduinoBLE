@@ -191,6 +191,7 @@ bool AcaiaArduinoBLE::init(String mac){
                 }
             }
             _connected = true;
+            _connectedAt = millis();
             _packetPeriod = 0;
             return true;
         }
@@ -317,6 +318,9 @@ bool AcaiaArduinoBLE::heartbeatRequired(){
         return 0;
     }
 }
+bool AcaiaArduinoBLE::weightFresh(unsigned long ms){
+    return _connected && _lastPacket && millis()-(unsigned long)_lastPacket <= ms;
+}
 String AcaiaArduinoBLE::address(){
     return _peripheral.address();
 }
@@ -326,9 +330,13 @@ bool AcaiaArduinoBLE::isConnected(){
 bool AcaiaArduinoBLE::newWeightAvailable(){
     bool newWeightPacket = false;
 
-    //check how long its been since we last got a response
-    if(_lastPacket && millis()-_lastPacket > MAX_PACKET_PERIOD_MS){
-        Serial.println("timeout!");
+    //check how long its been since we last got a response. Before the first packet the clock
+    // runs from the connect: a scale that connects but never sends (it went off during the
+    // connect, or ignored the notification request) is dropped and searched for again, instead
+    // of counting as connected until the next power-on.
+    unsigned long since = _lastPacket ? (unsigned long)_lastPacket : _connectedAt;
+    if(_connected && millis()-since > MAX_PACKET_PERIOD_MS){
+        Serial.println(_lastPacket ? "timeout!" : "timeout: no weight since the connect");
         //reset connection
         _connected = false;
         // Drop only the scale. BLE.disconnect() would also drop every app/display

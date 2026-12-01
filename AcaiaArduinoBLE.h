@@ -50,6 +50,8 @@ class AcaiaArduinoBLE{
         bool heartbeatRequired();
         bool isConnected();
         bool newWeightAvailable();
+        // A weight packet arrived within the last ms milliseconds (false before the first one)
+        bool weightFresh(unsigned long ms);
         String address();   // BLE address of the scale (set while connecting)
     private:
         bool isScaleName(String);
@@ -70,6 +72,7 @@ class AcaiaArduinoBLE{
         bool                _debug; 
         long                _packetPeriod;
         long                _lastPacket;
+        unsigned long       _connectedAt;  // millis() when init() connected, for the first-packet timeout
 };
 
 #endif

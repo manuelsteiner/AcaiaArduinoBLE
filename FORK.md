@@ -17,7 +17,7 @@ sample.
 | `0xFF12` | uint8 | Status: 0 idle, 1 brewing, 2 latched (safe to release the paddle), 3 stopped (`0xFF13` valid), 4 completed (`0xFF14` valid) |
 | `0xFF13` | uint16 LE | Extraction time in 0.1 s, written when the shot ends |
 | `0xFF14` | uint16 LE | Final yield in 0.1 g, measured `DRIP_DELAY_S` (3 s) after every shot end; `0xFFFF` if the scale disconnected first |
-| `0xFF15` | uint8 | Bit 0 scale connected, bit 1 ready to stop at weight |
+| `0xFF15` | uint8 | Bit 0 scale connected, bit 1 ready to stop at weight (from 3.3.5: set once the first weight arrives, not at the connect) |
 | `0xFF16` | uint8, read/write/notify | Manual next shot: `1` = the next shot is not stopped (no latch, no weight or max-time stop; the paddle ends it), `0` = normal. RAM only, `0` after boot; other values are stored as `0`. Read at shot start, so a write during a shot applies to the next one. Reset to `0` when the manual shot ends, unless it was written during that shot |
 
 ArduinoBLE turns `"0xFFxx"` into the 128-bit UUID `00000000-0000-0000-0000-00000000ffxx`, as it
@@ -89,7 +89,16 @@ A start is refused when:
 - **busy**: a run is active (hub run or tracked paddle shot), or a hub run has just ended and the paddle has
   not yet read open for the debounce window (31 × 5 ms)
 - **paddle on**: the paddle input reads on (plain `digitalRead`, no scale needed)
-- **no scale**: shot only; the scale is not connected or not ready (`0xFF15` bit 1)
+- **no scale**: shot only; the scale is not connected or not ready (`0xFF15` bit 1), or (from
+  3.3.5) no weight arrived in the last second
+
+**Scale link (3.3.5).** Up to 3.3.4 a scale that connected but never sent a weight (switched off
+during the connect, or a link that stayed up without data) counted as connected until the next
+power-on: the 5 s packet timeout only started with the first weight, and the scale's disconnect
+event was ignored. A hub shot was accepted and ended about 2 s in, when the failed tare write
+marked the scale gone and the reconnect ran before the stop. From 3.3.5 the timeout runs from the
+connect, the stop comes before the reconnect, `0xFF15` bit 1 waits for a weight, and a hub shot
+needs a weight from the last second.
 - **manual armed**: shot only; `0xFF16` is `1`
 - **bad arguments**: as above
 

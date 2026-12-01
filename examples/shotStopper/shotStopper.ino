@@ -149,6 +149,7 @@ float yieldDue_s = 0;  // when to report the final yield, 0 = nothing pending
 #define REMOTE_MAX_ON_S 15        // hard limits, whatever the hub sends
 #define REMOTE_MAX_OFF_S 30
 #define REMOTE_MAX_CYCLES 10
+#define SCALE_FRESH_MS 1000        // a hub shot needs a weight this recent
 #define PADDLE_OPEN_MS (BUTTON_READ_PERIOD_MS * BUTTON_STATE_ARRAY_LENGTH) // the debounce window
 typedef enum {OP_SHOT = 1, OP_STOP = 2, OP_FLUSH = 3, OP_DETERGENT = 4, OP_WATER = 5} REMOTEOP;
 typedef enum {SRC_NONE = 0, SRC_PADDLE = 1, SRC_HUB = 2} RUNSOURCE;
@@ -301,16 +302,18 @@ void loop() {
         yieldCharacteristic.writeValue((uint16_t)0xFFFF);
         setStatus(ST_COMPLETED);
       }
-      scale.init(); 
-      currentWeight = 0;
+      // Stop first: init() can take a second or two (scan, connect), and the machine must not
+      // run on unweighed meanwhile.
       if(shot.brewing){
         shot.brewing = false;
         shot.end = ENDTYPE::DISCONNECT;
         setBrewingState(false);
       }
+      scale.init(); 
+      currentWeight = 0;
       if(scale.isConnected()){
         setColor(YELLOW);
-        setLink(LINK_SCALE | (TIMER_ONLY ? 0 : LINK_READY));
+        setLink(LINK_SCALE);  // ready only once a weight arrives (scaleConnected_task)
       }
       BLE.poll();  // keep serving apps while the scale is away
   }
@@ -462,6 +465,7 @@ void scaleConnected_task(){
   // otherwise getWeight() will return stale data
   if(scale.newWeightAvailable()){
     currentWeight = scale.getWeight();
+    if(!TIMER_ONLY) setLink(LINK_SCALE | LINK_READY);  // weights flow: auto stop can work
 
     Serial.print(currentWeight);
 
@@ -721,7 +725,10 @@ void handleCommand(){
   if(remote.hold)                    { refuse(RF_BUSY);      return; }
 
   if(op == OP_SHOT){                 // through the normal shot code: weight, max time or scale loss end it
-    if(!scale.isConnected() || (linkCharacteristic.value() & LINK_READY) == 0){ refuse(RF_NO_SCALE); return; }
+    // A weight in the last second, not just a connection: a link that went quiet would end the
+    // shot a few seconds in, once its timeout notices.
+    if(!scale.isConnected() || (linkCharacteristic.value() & LINK_READY) == 0
+       || !scale.weightFresh(SCALE_FRESH_MS)){ refuse(RF_NO_SCALE); return; }
     if(manualCharacteristic.value() == 1){ refuse(RF_MANUAL); return; }
     lastRefusal = RF_NONE;
     remote.kind = OP_SHOT;
