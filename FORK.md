@@ -212,6 +212,26 @@ Builds are computed from the version: `(major*1000 + minor)*1000 + patch`, so 3.
 The status notifies when bytes 0–15 change. The heap bytes are refreshed only then, so the min
 free heap covers everything up to the last state change (a check or download included).
 
+### `0xFF1B` last crash (read only, 104 bytes, little endian, from 3.3.7)
+
+The chip saves a core dump to its `coredump` partition at every panic or watchdog reset. At boot
+the firmware reads its summary into `0xFF1B`; a newer crash replaces it.
+
+| Bytes | Field |
+|---|---|
+| 0 | `1` a crash is saved, `0` none |
+| 1 | backtrace depth (up to 16) |
+| 2 | `1` the backtrace is corrupted |
+| 4–7 | program counter of the exception |
+| 8–11 | Xtensa exception cause (`EXCCAUSE`) |
+| 12–15 | faulting address (`EXCVADDR`) |
+| 16–31 | task name |
+| 32–39 | first 8 hex characters of the crashing build's ELF SHA-256 (`esptool image_info` / the `.elf`) |
+| 40–103 | backtrace program counters |
+
+Decode with `xtensa-esp32s3-elf-addr2line -pfiaC -e shotStopper.elf <pc> <bt...>` and the ELF of
+that build (`build-out/dist/shotStopper.elf`; keep the ELF of every published release).
+
 ### Update host
 
 The host name is not in the repo. Copy `examples/shotStopper/secrets.example.h` to `secrets.h`

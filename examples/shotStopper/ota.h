@@ -16,6 +16,7 @@
 #include <Update.h>
 #include <Preferences.h>
 #include <esp_ota_ops.h>
+#include <esp_core_dump.h>
 #include <mbedtls/pk.h>
 #include <mbedtls/sha256.h>
 #pragma pop_macro("N")
@@ -131,6 +132,29 @@ volatile uint8_t provResult = 0;
 #define UPDATE_STATUS_LEN 24
 #define UPDATE_STATUS_KEY 16              // bytes 0-15: a change there notifies, heap bytes ride along
 BLECharacteristic updateCharacteristic("0xFF19", BLERead | BLENotify, UPDATE_STATUS_LEN, true);
+// 0xFF1B: the last crash the chip saved to its core dump partition (read only, 104 bytes, LE), see
+// FORK.md. Read once at boot; a new crash replaces it.
+#define CRASH_INFO_LEN 104
+BLECharacteristic crashCharacteristic("0xFF1B", BLERead, CRASH_INFO_LEN, true);
+
+static void crashSetup(){
+  uint8_t v[CRASH_INFO_LEN] = {0};
+  esp_core_dump_summary_t* d = (esp_core_dump_summary_t*)calloc(1, sizeof(esp_core_dump_summary_t));
+  if(d && esp_core_dump_image_check() == ESP_OK && esp_core_dump_get_summary(d) == ESP_OK){
+    uint32_t depth = min(d->exc_bt_info.depth, (uint32_t)16);
+    v[0] = 1; v[1] = depth; v[2] = d->exc_bt_info.corrupted;
+    memcpy(&v[4], &d->exc_pc, 4);
+    memcpy(&v[8], &d->ex_info.exc_cause, 4);
+    memcpy(&v[12], &d->ex_info.exc_vaddr, 4);
+    memcpy(&v[16], d->exc_task, 16);
+    memcpy(&v[32], d->app_elf_sha256, 8);
+    memcpy(&v[40], d->exc_bt_info.bt, depth * 4);
+    Serial.printf("last crash: task %.16s, pc 0x%08lx, cause %lu, build %.8s\n", d->exc_task,
+                  (unsigned long)d->exc_pc, (unsigned long)d->ex_info.exc_cause, (const char*)d->app_elf_sha256);
+  }
+  free(d);
+  crashCharacteristic.writeValue(v, CRASH_INFO_LEN);
+}
 
 // UPDATE TASK ---------------------------------------------------------------
 static void netLog(const char* s){ Serial.printf("update: %s\n", s); }  // whole lines only
@@ -581,6 +605,8 @@ void setupAdvertising(BLEService& mainService){
 // Call in setup() after the main service is added, before BLE.advertise()
 void updateSetup(BLEService& mainService){
   mainService.addCharacteristic(updateCharacteristic);
+  mainService.addCharacteristic(crashCharacteristic);
+  crashSetup();
   uint8_t z[UPDATE_STATUS_LEN] = {0};
   updateCharacteristic.writeValue(z, UPDATE_STATUS_LEN);
   setupAdvertising(mainService);
