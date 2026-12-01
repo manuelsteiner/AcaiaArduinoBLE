@@ -1,6 +1,6 @@
 // Firmware version: the only number to change for a release. It counts on from upstream's 3.3.0
 // (3.3.1, 3.3.2, ...), and every image published is a new version.
-#define FW_VERSION "3.3.7"
+#define FW_VERSION "3.3.8"
 
 #include <stdint.h>
 // Build number for the update check, computed from the version (the hub uses the same rule):

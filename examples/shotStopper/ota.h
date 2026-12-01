@@ -169,8 +169,18 @@ static bool wifiJoin(const char* ssid, const char* pass){
   return WiFi.status() == WL_CONNECTED;
 }
 
+// Turning Wi-Fi off releases the DHCP address, and lwIP then aborts every TCP connection still
+// open, from the sys_evt task. With a connection still closing, that freed a pbuf twice: assert in
+// pbuf_free, abort (core dump of 3.3.4, 2026-12-01: dhcp_release_and_stop -> netif_set_addr ->
+// tcp_abort -> pbuf_free). So connections are never kept for reuse (httpOpen), and they get time
+// to close before the address goes; then Wi-Fi stops.
+#define WIFI_SETTLE_MS 1000
 static void wifiOff(){
-  WiFi.disconnect(true);
+  vTaskDelay(pdMS_TO_TICKS(WIFI_SETTLE_MS));   // the closed connections finish closing
+  WiFi.disconnect(false);                      // leave the network first, Wi-Fi still on
+  unsigned long t0 = millis();
+  while(WiFi.status() == WL_CONNECTED && millis() - t0 < WIFI_SETTLE_MS) vTaskDelay(pdMS_TO_TICKS(50));
+  vTaskDelay(pdMS_TO_TICKS(200));
   WiFi.mode(WIFI_OFF);
 }
 
@@ -232,6 +242,7 @@ static const char* hostName(const char* h){ return h + (hostPlainHttp(h) ? 7 : 0
 // GET https?://UPDATE_HOST UPDATE_DIR file. Returns the HTTP status, or <= 0 on failure.
 static int httpOpen(HTTPClient& http, NetworkClient& tcp, NetworkClientSecure& tls, bool https, const char* file){
   String url = String(https ? "https://" : "http://") + hostName(UPDATE_HOST) + UPDATE_DIR + file;
+  http.setReuse(false);             // no connection left open for later (see wifiOff)
   http.setConnectTimeout(HTTP_TIMEOUT_MS);
   http.setTimeout(HTTP_TIMEOUT_MS);
   if(https){

@@ -156,6 +156,10 @@ power-on runs the new build. All of this happens during the Micra's warm-up.
   3.3.5 was blocked that way on 2026-12-01). A build that crashes or hangs before that is replaced by
   the previous one at the next boot. A rolled-back build is blocked (`0xFF19`) and never installed
   again; publish a higher build instead.
+- **Wi-Fi off without a crash (3.3.8):** up to 3.3.7 the check crashed now and then as it turned Wi-Fi
+  off: a server connection kept open for reuse was still closing when the address was released, and
+  lwIP freed one of its buffers twice (core dump read over `0xFF1B`). Connections are no longer
+  reused, and Wi-Fi goes off a second after the last one closed.
 - **Crash guard:** if the check itself crashed at the last boot, that power-on skips the check.
 - **Signed images:** the manifest is checked with an ECDSA P-256 key compiled into the firmware
   (`ota.h`). TLS pins only the Let's Encrypt roots (ISRG Root X1 and X2). The signature, not the
