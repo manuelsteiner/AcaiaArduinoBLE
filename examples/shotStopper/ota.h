@@ -36,8 +36,8 @@
 #define HEAP_MIN_WIFI 80000            // free heap needed to start Wi-Fi at all
 #define HEAP_MIN_TLS 50000             // free heap after Wi-Fi is up, to try HTTPS
 #define BLOCK_MIN_TLS 24000            // largest free block for the TLS buffers
-#define VALID_AFTER_MS 5000            // a new build is kept after this long in loop() ...
-#define VALID_LATEST_MS 60000          // ... once the update check finished, or at the latest now
+#define VALID_AFTER_MS 5000            // a new build is kept after this long in loop(), whatever its
+                                       // update check does (a crash there must not roll it back)
 #define IMPROV_BLE_WINDOW_MS (10UL * 60 * 1000) // BLE Wi-Fi setup only right after power-on
 
 // Let's Encrypt roots (ISRG Root X1 until 2035, X2 until 2040). Only the root is pinned, so
@@ -109,6 +109,15 @@ typedef enum {
 
 // Shared between loop() (core 1) and the update task (core 0)
 volatile uint8_t upState = UP_IDLE, upProgress = 0, upFlags = 0;
+// 0xFF19 byte 15: why this boot happened (esp_reset_reason, low 4 bits) and how far the previous
+// boot's update check got if it did not finish (high 4 bits, CS_*; 0 = it finished or never ran).
+uint8_t upBootInfo = 0;
+// Steps of a check, saved in NVS before each one, so a restart in the middle names the step
+enum { CS_NONE = 0, CS_START = 1, CS_WIFI = 2, CS_MANIFEST = 3, CS_SIGNED = 4, CS_DOWNLOAD = 5, CS_WIFI_OFF = 6 };
+static void checkStep(uint8_t s){
+  Preferences p; p.begin("ota", false); p.putUChar("step", s); p.end();
+  Serial.printf("update: step %d\n", s);
+}
 volatile bool upAbort = false;      // set by loop() while the machine is in use
 volatile bool upCheckDone = false;  // first check of this power-on finished (any result)
 volatile uint32_t upStaged = 0, upBlocked = 0;
@@ -232,6 +241,7 @@ static void checkAndDownload(){
   String manifest;
   bool https = false;
   fetchManifest(manifest, https);
+  if(manifest.length()) checkStep(CS_MANIFEST);
   if(upAbort){ upState = UP_ABORTED; return; }
   if(!manifest.length()){ upState = UP_SERVER; return; }
   if(https) upFlags |= UPF_HTTPS; else upFlags &= ~UPF_HTTPS;
@@ -246,6 +256,7 @@ static void checkAndDownload(){
   // Signed: product|build|version|file|size|sha256 (exactly as tools/ota-release.sh writes it)
   String signedPart = String(product) + "|" + build + "|" + version + "|" + file + "|" + size + "|" + sha;
   if(!signatureOk(signedPart, sig)){ netLog("bad signature"); upState = UP_BAD_MANIFEST; return; }
+  checkStep(CS_SIGNED);
   for(const char* c = file; *c; c++){
     if(!isalnum((unsigned char)*c) && *c != '.' && *c != '-' && *c != '_'){ upState = UP_BAD_MANIFEST; return; }
   }
@@ -259,6 +270,7 @@ static void checkAndDownload(){
   Serial.printf("update: server has %s, running %s\n", version, FW_VERSION);
   if(b <= FW_BUILD || b == upBlocked){ upState = UP_CURRENT; return; }
 
+  checkStep(CS_DOWNLOAD);
   upState = UP_DOWNLOADING;
   upProgress = 0;
   HTTPClient http; NetworkClient tcp; NetworkClientSecure tls;
@@ -324,14 +336,17 @@ static void updateCheck(){
 
   Preferences p; p.begin("ota", false);
   p.putBool("busy", true);          // cleared below; still set after a crash in here
+  p.putUChar("step", CS_START);
   p.end();
   if(!wifiJoin(ssid.c_str(), pass.c_str())){
     upState = upAbort ? UP_ABORTED : UP_WIFI_FAILED;
   }else{
+    checkStep(CS_WIFI);
     checkAndDownload();
   }
+  checkStep(CS_WIFI_OFF);
   wifiOff();
-  p.begin("ota", false); p.putBool("busy", false); p.end();
+  p.begin("ota", false); p.putBool("busy", false); p.putUChar("step", CS_NONE); p.end();
   Serial.printf("update: check done, state %d\n", upState);
 }
 
@@ -347,8 +362,13 @@ static void updateTask(void*){
     p.remove("staged32");
     Serial.printf("update: build %lu was rolled back, blocked\n", (unsigned long)staged);
   }
-  bool crashed = p.getBool("busy", false) && esp_reset_reason() != ESP_RST_POWERON;
+  esp_reset_reason_t why = esp_reset_reason();
+  uint8_t step = p.getUChar("step", CS_NONE);
+  bool crashed = p.getBool("busy", false) && why != ESP_RST_POWERON;
+  upBootInfo = (uint8_t)((crashed ? (step & 0x0F) : 0) << 4) | ((uint8_t)why & 0x0F);
+  Serial.printf("update: reset reason %d, last check %s (step %d)\n", (int)why, crashed ? "did not finish" : "finished or not run", step);
   p.putBool("busy", false);
+  p.putUChar("step", CS_NONE);
   p.end();
 
   vTaskDelay(UPDATE_START_DELAY_MS);
@@ -580,7 +600,7 @@ extern "C" bool verifyRollbackLater(){ return true; }
 
 static void markValidWhenHealthy(){
   static bool done = false;
-  if(done || millis() < VALID_AFTER_MS || (!upCheckDone && millis() < VALID_LATEST_MS)) return;
+  if(done || millis() < VALID_AFTER_MS) return;
   done = true;
   esp_ota_img_states_t st;
   if(esp_ota_get_state_partition(esp_ota_get_running_partition(), &st) == ESP_OK
@@ -602,7 +622,7 @@ static void publishUpdateStatus(){
   memcpy(&v[0], &build, 4);              // the ESP32 is little-endian, like the characteristic
   memcpy(&v[4], &staged, 4);
   memcpy(&v[8], &blocked, 4);
-  v[12] = upState; v[13] = upProgress; v[14] = flags;
+  v[12] = upState; v[13] = upProgress; v[14] = flags; v[15] = upBootInfo;
   memcpy(&v[16], &fh, 4);
   memcpy(&v[20], &mh, 4);
   const uint8_t* cur = updateCharacteristic.value();

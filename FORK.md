@@ -151,8 +151,9 @@ power-on runs the new build. All of this happens during the Micra's warm-up.
   check or download. The next power-on tries again.
 - **Power cuts are safe.** A half-written slot is never selected, and the running slot is never
   written.
-- **Rollback:** a new build is kept once `loop()` has run for 5 s and the first update check has
-  finished (or after 60 s at the latest). A build that crashes or hangs before that is replaced by
+- **Rollback:** a new build is kept once `loop()` has run for 5 s (up to 3.3.5: also only once
+  its first update check had finished, so a restart during that check rolled a good build back;
+  3.3.5 was blocked that way on 2026-12-01). A build that crashes or hangs before that is replaced by
   the previous one at the next boot. A rolled-back build is blocked (`0xFF19`) and never installed
   again; publish a higher build instead.
 - **Crash guard:** if the check itself crashed at the last boot, that power-on skips the check.
@@ -204,7 +205,7 @@ Builds are computed from the version: `(major*1000 + minor)*1000 + patch`, so 3.
 | 12 | state | `0` not run, `1` checking, `2` downloading, `3` staged, `4` up to date, `5` no Wi-Fi set, `6` Wi-Fi failed, `7` server unreachable, `8` bad or unsigned manifest, `9` download failed, `10` aborted (machine in use), `11` skipped: low memory, `12` skipped: the last check crashed |
 | 13 | progress | download in %, `0`–`100` |
 | 14 | flags | bit 0 Wi-Fi set, bit 1 the last manifest came over HTTPS, bit 2 BLE Wi-Fi setup open, bit 3 the last check used the fallback host (3.3.3 only, `0` from 3.3.4) |
-| 15 | reserved | `0` |
+| 15 | boot info (from 3.3.6) | low 4 bits: why this boot happened (`esp_reset_reason`: 1 power-on, 3 software, 4 panic, 5 interrupt watchdog, 6 task watchdog, 7 other watchdog, 9 brownout, ...); high 4 bits: the step the previous boot's update check was in when it ended, if it did not finish (1 started, 2 Wi-Fi joined, 3 manifest read, 4 signature checked, 5 downloading, 6 turning Wi-Fi off; 0 = finished or not run) |
 | 16–19 | free heap | bytes, now |
 | 20–23 | min free heap | bytes, lowest since boot |
 
